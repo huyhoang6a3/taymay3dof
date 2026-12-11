@@ -1,0 +1,227 @@
+================================================================================
+GIẢI THÍCH MÃ NGUỒN - GIAI ĐOẠN 4 (GIAO TIẾP PHẦN CỨNG & FIRMWARE ARDUINO)
+================================================================================
+
+Lưu ý quy ước của dự án:
+Toàn bộ tệp mã nguồn Python (.py) và Arduino (.ino) KHÔNG chứa comment nội tuyến
+hay docstring trực tiếp trong code. Tài liệu này giải thích chi tiết cấu trúc,
+hàm, lớp, luồng xử lý và các nguyên tắc an toàn cho từng tệp trong Giai đoạn 4.
+
+--------------------------------------------------------------------------------
+1. Tệp: src/hardware/protocol.py
+--------------------------------------------------------------------------------
+Mục đích:
+Định nghĩa giao thức truyền thông JSON Lines giữa ứng dụng Python và Arduino
+Uno R3. Mỗi gói tin là một đối tượng JSON UTF-8 trên một dòng kết thúc bằng ký
+tự xuống dòng `\n`, giới hạn tối đa `MAX_PACKET_BYTES = 256` byte để phù hợp
+với bộ nhớ SRAM 2 KB hạn hẹp của Arduino Uno.
+
+Hằng số và kiểu dữ liệu:
+- MAX_PACKET_BYTES = 256: Kích thước gói tin tối đa tính theo byte UTF-8.
+- MIN_SERVO_PULSE_US = 500, MAX_SERVO_PULSE_US = 2500: Biên xung PWM cứng an
+  toàn theo micro giây.
+- MIN_SERVO_CHANNEL = 0, MAX_SERVO_CHANNEL = 15: Phạm vi 16 kênh của PCA9685.
+- MIN_ANGLE_DEG = -360.0, MAX_ANGLE_DEG = 360.0: Giới hạn góc giao thức.
+- MIN_SPEED = 0.0 (loại trừ 0), MAX_SPEED = 1000.0: Giới hạn tốc độ chuyển động.
+- MIN_PWM_FREQ_HZ = 40, MAX_PWM_FREQ_HZ = 400: Tần số PWM hợp lệ cho PCA9685.
+- VALID_MOVE_SOURCES: Tập hợp nguồn lệnh hợp lệ gồm `JOINT`, `CARTESIAN`,
+  `PRESET`, `CALIBRATION`.
+- ProtocolCommand (Enum): Liệt kê 7 lệnh chuẩn của giao thức:
+  `PING`, `GET_STATUS`, `MOVE_JOINT`, `SET_SERVO_PULSE`, `STOP`, `DISABLE_PWM`,
+  `CONFIG_SERVO`.
+- ProtocolError(CommunicationError, ValidationError): Ngoại lệ kép dùng chung
+  khi gói tin sai định dạng JSON, vượt 256 byte, chứa NaN/Inf hoặc sai miền
+  giá trị. Việc kế thừa cả `CommunicationError` và `ValidationError` giúp các
+  tầng trên bắt lỗi thống nhất theo cả lỗi giao tiếp lẫn lỗi kiểm tra dữ liệu.
+
+Các hàm kiểm tra, đóng gói và giải mã:
+- _reject_json_constant(value): Callback truyền cho `json.loads(...,
+  parse_constant=...)` để từ chối `NaN`, `Infinity`, `-Infinity` trong JSON.
+- _is_strict_int / _is_finite_number / _ensure_finite_json_value: Kiểm tra
+  kiểu số nghiêm ngặt (loại trừ `bool` vì trong Python `isinstance(True, int)`
+  trả về `True`) và bảo đảm mọi số đều hữu hạn (`math.isfinite`).
+- _validate_command_id / _validate_channel / _validate_pulse_us /
+  _validate_angle_deg / _validate_speed: Kiểm tra từng trường dữ liệu theo miền
+  an toàn.
+- _validate_move_joint_fields / _validate_set_servo_pulse_fields /
+  _validate_disable_pwm_fields / _validate_config_servo_fields: Kiểm tra ràng
+  buộc riêng theo từng loại lệnh (ví dụ `min_pulse_us < max_pulse_us`,
+  `min_angle_deg < max_angle_deg`, `direction` chỉ nhận `+1` hoặc `-1`,
+  `angles` phải là dictionary khác rỗng).
+- validate_command_dict(data): Kiểm tra tổng thể đối tượng lệnh (`id`, `command`
+  và các trường đi kèm), chuẩn hóa về từ điển sạch.
+- encode_command(data) -> bytes: Kiểm tra hợp lệ, tuần tự hóa JSON gọn
+  (`separators=(",", ":")`, `allow_nan=False`), gắn `\n` và kiểm tra kích thước
+  không vượt `MAX_PACKET_BYTES`.
+- decode_command(raw) -> dict: Kiểm tra giới hạn byte, giải mã UTF-8, tách
+  dòng (từ chối dòng rỗng hoặc chứa `\n`/`\r` lồng bên trong), phân tích JSON
+  nghiêm ngặt và kiểm tra lại bằng `validate_command_dict`.
+- validate_response_dict(data) / encode_response(response) /
+  decode_response(raw): Chuyển đổi qua lại giữa JSON Line phản hồi từ Arduino
+  và `HardwareResponse` (khớp 6 trạng thái của `CommandStatus`: `ACCEPTED`,
+  `RUNNING`, `COMPLETED`, `REJECTED`, `ERROR`, `STOPPED`). Cho phép `id = 0`
+  đối với thông báo lỗi hoặc watchdog chủ động từ firmware.
+- Các hàm dựng lệnh tiện ích: `build_ping_command`, `build_get_status_command`,
+  `build_move_joint_command`, `build_set_servo_pulse_command`,
+  `build_stop_command`, `build_disable_pwm_command`, `build_config_servo_command`.
+
+--------------------------------------------------------------------------------
+2. Tệp: src/hardware/serial_manager.py
+--------------------------------------------------------------------------------
+Mục đích:
+Quản lý kết nối cổng COM vật lý hoặc giả lập ở tầng vận chuyển (transport), hỗ
+trợ tiêm phụ thuộc (`serial_factory` và `port_lister`) để toàn bộ unit test
+chạy ngoại tuyến hoàn toàn mà không cần phần cứng thật.
+
+Thành phần chính:
+- SerialPortInfo (dataclass bất biến): Lưu `device`, `description`, `hwid` của
+  một cổng Serial.
+- SerialManager:
+  + __init__(serial_factory=None, port_lister=None, logger=None,
+    startup_delay_s=0.0, default_timeout=1.0): Mặc định dùng `serial.Serial` và
+    `serial.tools.list_ports.comports`, khởi tạo khóa tái nhập `_state_lock`,
+    khóa I/O `_io_lock`, cờ `_stop_requested`, bảng lệnh đang chờ
+    `_pending_commands` và hàng đợi `_outbound_queue`.
+  + list_available_ports(): Gọi `port_lister` và chuẩn hóa kết quả thành danh
+    sách `SerialPortInfo`.
+  + register_disconnect_callback / unregister_disconnect_callback: Đăng ký hàm
+    thông báo khi xảy ra mất kết nối bất ngờ.
+  + connect(port, baudrate=115200, timeout=1.0): Đóng kết nối cũ nếu có, mở
+    cổng qua `serial_factory`, xóa bộ đệm nếu hỗ trợ, xóa sạch `_pending_commands`
+    và `_outbound_queue` để bảo đảm KHÔNG BAO GIỜ tự phát lại lệnh cũ sau khi
+    kết nối lại. Ghi log qua chuẩn Python `logging`.
+  + disconnect(): Xóa ngay `_pending_commands` và `_outbound_queue`, đóng cổng
+    an toàn và đặt trạng thái ngắt kết nối.
+  + queue_command / flush_queued_commands: Hỗ trợ xếp hàng lệnh và gửi tuần tự
+    có kiểm tra mất kết nối.
+  + send_command(command, timeout=None, wait_for_completion=False): Gán `id`
+    tự tăng nếu chưa có, mã hóa bằng `encode_command`, ghi nhận vào
+    `_pending_commands`, ghi xuống luồng Serial dưới `_io_lock`, đọc phản hồi
+    theo hạn thời gian (`time.monotonic()`). Nếu quá hạn -> ném
+    `CommandTimeoutError`; nếu gói tin lỗi -> ném `CommunicationError`; nếu
+    nhận phản hồi của `id` khác -> lưu vào `_unsolicited_responses` và tiếp tục
+    chờ đúng `id`. Nếu `wait_for_completion=True`, tiếp tục chờ qua các trạng
+    thái `ACCEPTED`/`RUNNING` tới trạng thái kết thúc.
+  + send_priority_stop(timeout=None): Bật cờ `_stop_requested` để ngắt các lệnh
+    đang chờ, xóa sạch `_outbound_queue` và `_pending_commands`, sau đó gửi ngay
+    lệnh `STOP`.
+  + _handle_unexpected_disconnect(reason): Được gọi ngay khi `write`, `read`
+    gặp `SerialException`/`OSError` hoặc `is_open` chuyển thành `False`. Phương
+    thức này lập tức đặt `_connected = False`, xóa sạch `_pending_commands` và
+    `_outbound_queue`, đóng cổng, ghi log lỗi và gọi các callback đã đăng ký.
+
+--------------------------------------------------------------------------------
+3. Tệp: src/hardware/serial_hardware.py
+--------------------------------------------------------------------------------
+Mục đích:
+Triển khai hợp đồng trừu tượng `HardwareInterface` cho phần cứng thật thông qua
+`SerialManager`, đồng thời thực thi đầy đủ các chốt chặn an toàn ở tầng Python.
+
+Cơ chế hoạt động và an toàn:
+- Đăng ký `_on_unexpected_disconnect` với `SerialManager`: khi mất kết nối USB
+  bất ngờ, tự động hủy Arm (`_is_armed = False`), chuyển trạng thái sang
+  `ConnectionState.DISCONNECTED` và lưu thông báo lỗi vào `_last_error`.
+- connect(port, baudrate, timeout): Luôn đặt `_is_armed = False` khi kết nối
+  (không tự Arm, không tự chạy Home). Nếu mở cổng thất bại, đặt trạng thái
+  `ConnectionState.ERROR`, ghi `_last_error` và trả về `False`.
+- disconnect(): Hủy Arm, gọi `SerialManager.disconnect()` và đặt `DISCONNECTED`.
+- arm() / disarm(): `arm()` từ chối bằng `EmergencyStopActiveError` nếu đang
+  E-STOP và bằng `SafetyViolationError` nếu chưa kết nối.
+- send_joint_targets / send_servo_pulse: Kiểm tra tuần tự: nếu đang E-STOP ->
+  ném `EmergencyStopActiveError`; nếu chưa kết nối -> ném `SafetyViolationError`;
+  nếu chưa Arm -> ném `SafetyViolationError`. Sau đó dựng lệnh bằng
+  `protocol.py` và gửi qua `SerialManager`.
+- emergency_stop(): Hoạt động ở mọi trạng thái (kể cả đang disarmed, đang bận
+  hay đã mất kết nối). Khóa cờ `_is_estopped = True`, hủy Arm ngay lập tức; nếu
+  đang kết nối sẽ gọi `send_priority_stop()` gửi `STOP` (giữ nguyên PWM hiện tại
+  trên Arduino để tránh rơi tay máy). Nếu gửi Serial gặp lỗi trong lúc E-STOP,
+  vẫn chốt trạng thái E-STOP cục bộ và trả về `CommandStatus.STOPPED` kèm thông
+  tin lỗi.
+- clear_emergency_stop(): Giải tỏa cờ `_is_estopped = False` nhưng giữ nguyên
+  `_is_armed = False`, buộc người vận hành phải `arm()` lại một cách tường minh.
+- ping() / refresh_status() / disable_pwm(channel) / configure_servo(...): Các
+  thao tác kiểm tra kết nối, đọc trạng thái, tắt xung PWM chủ động và cấu hình
+  tham số từng kênh servo trên Arduino.
+
+--------------------------------------------------------------------------------
+4. Tệp: src/hardware/mock_hardware.py
+--------------------------------------------------------------------------------
+Mục đích:
+Triển khai `HardwareInterface` ở chế độ mô phỏng ngoại tuyến để phục vụ kiểm
+thử tự động, phát triển GUI và chạy kiểm tra trước khi có phần cứng thật.
+
+Các tính năng mô phỏng và chèn lỗi (fault injection):
+- Theo dõi đầy đủ trạng thái: `command_history`, `joint_angles_deg`,
+  `servo_pulses_us`, `pending_command_count`. Ban đầu `joint_angles_deg` để
+  trống (không giả định vị trí Home khi chưa có cảm biến).
+- Thực thi cùng quy tắc an toàn với `SerialHardware`: chặn lệnh chuyển động bằng
+  `SafetyViolationError` khi chưa kết nối hoặc chưa Arm, và bằng
+  `EmergencyStopActiveError` khi đang E-STOP.
+- Hỗ trợ độ trễ có thể ngắt (`response_delay_s`): dùng `threading.Event.wait`
+  để khi luồng khác gọi `emergency_stop()` giữa chừng, lệnh chuyển động đang
+  chạy bị dừng ngay và trả về `CommandStatus.STOPPED` mà không ghi đè góc đích.
+- Hỗ trợ chế độ quy đổi xung PWM (`servo_pulse_mode=True`): tự động quy đổi góc
+  khớp sang xung micro giây theo cấu hình `configure_servo` hoặc ánh xạ mặc
+  định `DEFAULT_JOINT_CHANNELS` (`base:0, shoulder:1, elbow:2, gripper:3`).
+- Hỗ trợ tiêm lỗi phục vụ kiểm thử: `inject_connect_failure`,
+  `inject_timeout` (ném `CommandTimeoutError`), `inject_disconnect` (gọi
+  `simulate_unexpected_disconnect`, xóa hàng đợi, hủy Arm và ném
+  `CommunicationError`), `inject_rejection` (trả về `CommandStatus.REJECTED`).
+
+--------------------------------------------------------------------------------
+5. Tệp: firmware/arduino_controller/arduino_controller.ino
+--------------------------------------------------------------------------------
+Mục đích:
+Firmware C/C++ chạy trên Arduino Uno R3 kết nối mạch PCA9685 (địa chỉ I2C
+`0x40`) qua `Wire.h` và `Adafruit_PWMServoDriver.h`.
+
+Kiến trúc tiết kiệm SRAM và thời gian thực không chặn (non-blocking):
+- Bộ đệm tĩnh `char rxBuffer[256]`: Đọc từng byte qua `Serial.read()` trong
+  `processSerialInput()`, tuyệt đối KHÔNG sử dụng lớp `String` để tránh phân
+  mảnh bộ nhớ heap trên SRAM 2 KB của Arduino Uno. Nếu dòng vượt 255 ký tự trước
+  `\n`, bật cờ `rxOverflow` và gửi phản hồi `ERROR`.
+- Bộ phân tích JSON Lines gọn nhẹ (`findKeyInObject`, `findObjectBounds`,
+  `parseStrictLong`, `parseStrictFloat`, `parseStrictString`): Phân tích trực
+  tiếp trên con trỏ `const char*`, từ chối số `NaN`/`Inf` và sai kiểu dữ liệu.
+- Giới hạn xung PWM cứng: `clampPulseUs` luôn ép xung trong `[500, 2500]` µs
+  và trong `[minPulseUs, maxPulseUs]` đã cấu hình cho từng kênh. Quy đổi sang
+  giá trị tick 12-bit (0..4095) cho `pwm.setPWM(ch, 0, ticks)`.
+- Khởi tạo an toàn trong `setup()`: Chỉ khởi tạo Serial `115200`, I2C và tần số
+  PCA9685 (50 Hz), gán ánh xạ kênh mặc định 0..3 (`base`, `shoulder`, `elbow`,
+  `gripper`), KHÔNG phát xung đưa robot về Home khi vừa cấp nguồn.
+- Nội suy chuyển động không chặn (`updateMotionInterpolation`): Cập nhật vị trí
+  servo mỗi `INTERP_INTERVAL_MS = 20 ms` (50 Hz) dựa trên `millis()`, giúp
+  `processSerialInput()` vẫn tiếp tục chạy liên tục để nhận lệnh `STOP` tức
+  thời. Khi nội suy hoàn tất, gửi phản hồi `COMPLETED` cho `activeCommandId`.
+- Xử lý `STOP` vs `DISABLE_PWM`:
+  + Lệnh `STOP` gọi `holdAllActiveServos()` để dừng nội suy ngay và GIỮ NGUYÊN
+    xung PWM hiện tại nhằm ngăn cánh tay robot rơi tự do dưới trọng lực.
+  + Lệnh `DISABLE_PWM` chỉ chạy khi được gửi tường minh từ host, đặt thanh ghi
+    PCA9685 về mức tắt hoàn toàn (`setPWM(ch, 0, 4096)`).
+- Chính sách Watchdog (`checkWatchdog`): Nếu `motionActive` đang bật mà quá
+  `WATCHDOG_TIMEOUT_MS = 5000 ms` không nhận được gói tin hợp lệ từ máy tính,
+  firmware tự động dừng nội suy, giữ nguyên PWM hiện tại, đặt `watchdogTripped
+  = true` và gửi thông báo `{"id":0,"status":"STOPPED",...}`.
+
+--------------------------------------------------------------------------------
+6. Các tệp kiểm thử Giai đoạn 4
+--------------------------------------------------------------------------------
+- tests/unit/test_protocol.py:
+  Kiểm thử đóng gói/giải mã toàn bộ 7 lệnh và 6 trạng thái phản hồi; kiểm tra
+  từ chối gói tin quá 256 byte, JSON lỗi, thiếu `id`/`command`/`status`, `NaN`/
+  `Infinity`, giá trị vượt ngưỡng; xác minh `src/hardware/*.py` không import
+  `PySide6`/`gui`/`kinematics`/`pyvista`; xác minh `arduino_controller.ino`
+  không chứa comment (`//`, `/*`, `*/`) và không dùng lớp `String`.
+- tests/unit/test_serial_manager.py:
+  Kiểm thử `SerialManager` ngoại tuyến bằng `FakeSerialStream` và
+  `FakePortEntry`: liệt kê cổng, kết nối/ngắt kết nối, ghi log chuẩn `logging`,
+  chờ hoàn tất (`ACCEPTED` -> `COMPLETED`), xử lý timeout (`CommandTimeoutError`),
+  xử lý gói tin lỗi (`CommunicationError`), mất kết nối bất ngờ khi ghi/đọc
+  (xóa sạch hàng đợi và không tự phát lại khi kết nối lại), và ưu tiên `STOP`.
+- tests/integration/test_estop_and_disconnect.py:
+  Kiểm thử tích hợp cho cả `MockHardware` và `SerialHardware`: kiểm tra chặn
+  lệnh khi chưa kết nối hoặc chưa Arm (`SafetyViolationError`), E-STOP ngắt
+  chuyển động đa luồng đang chạy và chặn lệnh kế tiếp (`EmergencyStopActiveError`)
+  tới khi gọi `clear_emergency_stop()` + `arm()` lại; kiểm tra mất kết nối bất
+  ngờ xóa sạch hàng đợi và không tự chạy lại lệnh cũ khi kết nối lại.
+================================================================================

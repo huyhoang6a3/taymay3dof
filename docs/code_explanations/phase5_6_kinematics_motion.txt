@@ -1,0 +1,226 @@
+================================================================================
+GIẢI THÍCH MÃ NGUỒN - GIAI ĐOẠN 5 & 6 (ĐỘNG HỌC FK/IK/WORKSPACE & HOẠCH ĐỊNH CHUYỂN ĐỘNG)
+================================================================================
+
+Lưu ý quy ước dự án:
+Toàn bộ các tệp `.py` trong `src/kinematics/`, `src/motion/` và `tests/` đều KHÔNG
+chứa comment (`#`) hoặc docstring trực tiếp theo quy tắc `test_code_policy.py`.
+Tài liệu này giải thích đầy đủ quy ước động học, thuật toán toán học, cấu trúc
+lớp, hàm và nguyên tắc an toàn của Giai đoạn 5 và Giai đoạn 6.
+
+--------------------------------------------------------------------------------
+1. QUY ƯỚC HỆ TỌA ĐỘ VÀ MÔ HÌNH ĐỘNG HỌC EEZYbotARM Mk2 (ABB IRB460)
+--------------------------------------------------------------------------------
+Toàn bộ tham số hình học được đọc động từ `RobotModel.geometry` (`RobotGeometry`),
+tuyệt đối không hardcode chiều dài thanh đòn hay độ lệch.
+
+1.1. Hệ tọa độ gốc (Base Frame):
+- Gốc `(0, 0, 0)`: Tâm trục xoay đế (`base_pivot_mm`) tại mặt phẳng chuẩn chân đế.
+- Trục `+Z`: Hướng thẳng đứng từ dưới lên trên.
+- Trục `+X`: Hướng thẳng về phía trước khi góc khớp `base = 0 deg`.
+- Trục `+Y`: Theo quy tắc bàn tay phải (`+Z` lên trên, `+X` tới trước -> `+Y` sang trái).
+- Đơn vị thống nhất: milimét (`mm`) và độ (`deg`).
+
+1.2. Quy ước góc khớp chuẩn (Canonical Kinematic Joint Angles):
+Các bộ giải FK/IK làm việc trực tiếp trong không gian góc khớp chuẩn của `RobotModel`
+(đã được `JointConstraints` kiểm tra giới hạn đơn lẻ và giới hạn tương đối; việc
+ánh xạ sang góc servo vật lý với `joint.zero_offset_deg`, `joint.direction` và xung
+PWM được tầng `ServoMapper` xử lý độc lập để tránh cộng dồn offset hai lần):
+- `base` (`psi`): Góc xoay quanh trục `+Z` (ngược chiều kim đồng hồ khi nhìn từ trên xuống).
+  `psi = 0°` hướng dọc theo `+X`. Mặc định: `[-90°, +90°]`, `home = 0°`.
+- `shoulder` (`theta2`): Góc nâng của tay đứng chính `link1` trong mặt phẳng đứng `(r, z)`,
+  đo từ phương ngang hướng tới trước (`+r`) đi lên phía `+Z`:
+  + `theta2 = 90°`: tay đứng chính dựng thẳng đứng (`+Z`).
+  + `theta2 < 90°` (vd `20°`): tay đứng chính nghiêng về phía trước.
+  + `theta2 > 90°` (vd `135°`): tay đứng chính ngả về phía sau.
+- `elbow` (`theta3`): Góc đặt cơ cấu khuỷu truyền động qua liên kết song song kiểu
+  ABB IRB460. Nhờ cơ cấu 4 khâu song song, góc nâng của tay ngang chính `link2`
+  so với phương ngang `+r` là góc tuyệt đối:
+      `phi = elbow - 90°`
+  + Tại `elbow = 90°` (tư thế Home cùng `shoulder = 90°`): `phi = 0°`, tay ngang nằm
+    ngang hướng thẳng về phía trước.
+  + `elbow < 90°` (vd `30°`): `phi = -60°`, đầu tay ngang chúi xuống phía trước.
+  + `elbow > 90°` (vd `150°`): `phi = +60°`, đầu tay ngang ngẩng lên phía trước.
+  + Góc kẹp trong tại khớp khuỷu giữa `link1` và `link2` là `90° + (elbow - shoulder)`.
+    Với ràng buộc mặc định `elbow - shoulder ∈ [-45°, +75°]`, góc kẹp thực tế luôn
+    nằm trong `[45°, 165°]`, ngăn ngừa kẹt thanh truyền hoặc lật điểm chết 180°.
+
+1.3. Cơ cấu hình bình hành song song (Parallel Linkage):
+- Điểm Vai `S` tại mặt phẳng `(r, z)`: `(r_s, z_s) = (base_radial_offset_mm, base_height_mm)`.
+- Điểm Khuỷu `E`: `r_e = r_s + L1 * cos(theta2)`, `z_e = z_s + L1 * sin(theta2)`.
+- Điểm đầu tay đòn phụ phía sau `R` (`rear_lever_tip_mm`): quay quanh `S` ngược pha với
+  tay ngang `link2`: `R = S - rear_lever_length_mm * (cos(phi), sin(phi))`.
+- Điểm neo thanh song song `A` (`parallel_anchor_mm`): phần kéo dài về phía sau của tay
+  ngang từ `E` một đoạn `rear_lever_length_mm`. Khi `parallel_link_length_mm == link1_length_mm`,
+  tứ giác `(S, E, A, R)` tạo thành hình bình hành chính xác (`||A - R|| = link1_length_mm`).
+  Nếu profile tùy biến có `parallel_link_length_mm != link1_length_mm`, hàm `_solve_parallel_anchor_rz`
+  giải giao điểm hai đường tròn tâm `E` (bán kính `rear_lever_length_mm`) và tâm `R`
+  (bán kính `parallel_link_length_mm`) để bảo toàn chiều dài khâu đóng kín.
+- Đầu cuối `link2`: `F = E + L2 * (cos(phi), sin(phi))`.
+- Cổ tay `W` (`wrist_position_mm`): nhờ cụm liên kết song song giữ thẳng đứng đầu kẹp,
+  độ lệch cổ tay được cộng theo phương ngang/dọc cố định:
+  `r_w = r_f + wrist_horizontal_offset_mm`, `z_w = z_f + wrist_vertical_offset_mm`.
+- Điểm TCP (`tcp_position_mm`): xoay vector `(r_w + tcp_x, tcp_y, z_w + tcp_z)` quanh
+  trục `Z` một góc `psi = radians(base)`:
+  `x_tcp = (r_w + tcp_x) * cos(psi) - tcp_y * sin(psi)`
+  `y_tcp = (r_w + tcp_x) * sin(psi) + tcp_y * cos(psi)`
+  `z_tcp = z_w + tcp_z`
+
+--------------------------------------------------------------------------------
+2. TỆP: src/kinematics/forward_kinematics.py
+--------------------------------------------------------------------------------
+Mục đích:
+Tính động học thuận (FK) từ góc khớp sang tọa độ 3D của toàn bộ các khớp và TCP,
+đồng thời xuất danh sách các đoạn nối `link_segments` để tầng mô phỏng 3D (Giai đoạn 7)
+dùng trực tiếp cùng một mô hình hình học.
+
+Thành phần:
+- `FKResult` (dataclass bất biến):
+  + `tcp_position_mm`: Tọa độ `(x, y, z)` điểm làm việc đầu kẹp (mm).
+  + `wrist_position_mm`: Tọa độ tâm khớp cổ tay `(x, y, z)` (mm).
+  + `base_pivot_mm`: Tâm chân đế `(0, 0, 0)`.
+  + `shoulder_pivot_mm`: Tâm trục Vai `S`.
+  + `elbow_joint_mm`: Tâm trục Khuỷu `E`.
+  + `rear_lever_tip_mm`: Đầu tay đòn phụ phía sau `R`.
+  + `parallel_anchor_mm`: Điểm neo thanh truyền song song `A` trên cụm khuỷu.
+  + `joint_angles_deg`: Từ điển góc khớp đã chuẩn hóa/kiểm tra.
+  + `link_segments`: Danh sách cặp điểm `(p_start, p_end)` cho khung xương 3D gồm:
+    trụ đế `base->shoulder`, tay đứng `shoulder->elbow`, tay đòn sau `shoulder->rear_lever_tip`,
+    đoạn nối sau khuỷu `elbow->parallel_anchor`, thanh song song `rear_lever_tip->parallel_anchor`,
+    tay ngang `elbow->forearm_end`, cổ tay (nếu khác 0) và đoạn TCP (nếu khác 0).
+- `ForwardKinematics(robot_model)`:
+  + `compute(joint_angles_deg, validate=True) -> FKResult`: Kiểm tra đủ 3 khớp động học
+    (`base`, `shoulder`, `elbow`), nếu `validate=True` gọi `robot_model.constraints.validate_joints`,
+    nếu `validate=False` vẫn kiểm tra kiểu số hữu hạn (tránh NaN/Inf) rồi tính toàn bộ điểm 3D.
+  + `compute_tcp(joint_angles_deg, validate=True) -> tuple[float, float, float]`: Tiện ích trả
+    nhanh tọa độ TCP.
+
+--------------------------------------------------------------------------------
+3. TỆP: src/kinematics/inverse_kinematics.py
+--------------------------------------------------------------------------------
+Mục đích:
+Giải động học ngược (IK) từ tọa độ mục tiêu `(x, y, z)` sang nghiệm góc khớp hợp lệ,
+phát hiện kỳ dị, kiểm tra ngoài tầm với, lọc nghiệm theo `JointConstraints` và chọn
+nghiệm gần nhất với tư thế hiện tại (hoặc tư thế Home).
+
+Thành phần:
+- `IKSolution` (dataclass bất biến):
+  `joint_angles_deg`, `fk_result`, `position_error_mm`, `candidates_count`, `selected_reason`.
+- `InverseKinematics(robot_model, fk=None, singularity_radius_mm=1e-3)`:
+  + `solve(target_xyz_mm, current_angles_deg=None, tolerance_mm=0.5) -> IKSolution`:
+    1. Kiểm tra đầu vào hữu hạn (`ValidationError` nếu NaN/Inf hoặc sai định dạng).
+    2. Xác định góc đế ứng viên `_base_candidates(x, y, tcp_y)`:
+       - Nếu bán kính `rho = hypot(x, y) < singularity_radius_mm` và `|tcp_y| < singularity_radius_mm`:
+         ném `SingularityError` (điểm nằm ngay trục xoay đứng của đế, vô số nghiệm `base`).
+       - Nếu `rho < |tcp_y|`: ném `UnreachableTargetError` do lệch ngang TCP lớn hơn bán kính mục tiêu.
+       - Tính nghiệm giải tích chính xác có tính đến `tcp_y`:
+         `r_eff = ±sqrt(rho^2 - tcp_y^2)`, `psi = atan2(y, x) - atan2(tcp_y, r_eff)`.
+         (Gồm cả nhánh hướng thuận và nhánh lật đế +180° nếu khớp `base` cho phép).
+    3. Với mỗi ứng viên đế, quy về bài toán phẳng 2 khâu `(dx, dz)` từ Vai `S` tới
+       đầu cuối `link2`: kiểm tra `|L1 - L2| <= dist <= L1 + L2`.
+       Nếu `dist < singularity_radius_mm` ném `SingularityError`.
+    4. Giải định lý cos cho cả hai nhánh `elbow_up` (`alpha + beta`) và `elbow_down` (`alpha - beta`).
+    5. Quy đổi góc vào dải giới hạn khớp (`_wrap_angle_into_limits`) và kiểm tra bằng
+       `robot_model.constraints.validate_joints(..., require_all=False)` (kiểm tra cả giới hạn
+       đơn lẻ lẫn ràng buộc `elbow - shoulder`).
+    6. Tính lại FK kiểm chứng; nếu sai số lớn hơn ngưỡng nhỏ (`min(1e-4, tol*0.2)`), chạy tinh
+       chỉnh số có ràng buộc biên bằng `scipy.optimize.least_squares`, kiểm tra lại `JointConstraints`
+       và đối chiếu `position_error_mm <= tolerance_mm`.
+    7. Phân loại lỗi rõ ràng nếu không có nghiệm hợp lệ:
+       - Ném `SingularityError` nếu rơi vào điểm kỳ dị.
+       - Ném `UnreachableTargetError` nếu ngoài tầm với hình học `[|L1 - L2|, L1 + L2]`.
+       - Ném `JointLimitError` nếu hình học với tới nhưng mọi nhánh đều vi phạm giới hạn khớp
+         hoặc giới hạn cơ cấu song song.
+    8. Nếu có nhiều nghiệm hợp lệ, sắp xếp theo bình phương khoảng cách góc tới `current_angles_deg`
+       (hoặc `robot_model.home_angles`) và trả về nghiệm gần nhất (không gây giật đột ngột).
+
+--------------------------------------------------------------------------------
+4. TỆP: src/kinematics/workspace.py
+--------------------------------------------------------------------------------
+Mục đích:
+Lấy mẫu vùng làm việc khả dụng (Workspace) theo tham số hình học và ràng buộc khớp
+hiện hành, đồng thời cung cấp hàm kiểm tra sơ bộ `is_roughly_reachable` trước khi gọi IK.
+
+Thành phần:
+- `WorkspacePoint`: Lưu `(x_mm, y_mm, z_mm)` và `joint_angles_deg` tương ứng.
+- `WorkspaceSummary`: Chứa `x_range_mm`, `y_range_mm`, `z_range_mm`, `max_radius_mm`,
+  `min_radius_mm`, `sample_points`, `step_deg`.
+- `WorkspaceAnalyzer(robot_model, fk=None)`:
+  + `sample_workspace(step_deg=15.0) -> WorkspaceSummary`: Duyệt lưới góc `(base, shoulder, elbow)`
+    với bước `step_deg` (luôn bao gồm biên max), lọc cặp `(shoulder, elbow)` thỏa mãn
+    `relative_constraints` trước khi tính FK để tối ưu tốc độ, rồi tổng hợp biên X/Y/Z và bán kính.
+  + `is_roughly_reachable(xyz_mm, tolerance_mm=1e-3) -> bool`: Kiểm tra nhanh góc `base` nằm trong
+    giới hạn và khoảng cách từ Vai tới đầu `link2` nằm trong `[|L1 - L2|, L1 + L2]`, bảo đảm không
+    báo sai âm tính với các điểm giải được bằng IK.
+
+--------------------------------------------------------------------------------
+5. TỆP: src/motion/trajectory.py
+--------------------------------------------------------------------------------
+Mục đích:
+Định nghĩa cấu trúc dữ liệu quỹ đạo độc lập với phần cứng và giao diện.
+
+Thành phần:
+- `TrajectoryWaypoint`: `time_s` (giây), `angles_deg` (`dict[str, float]`), `source` (`"JOINT"`/`"CARTESIAN"`).
+- `Trajectory`: `waypoints`, `duration_s`, `joint_names`, `source`, kèm thuộc tính `is_empty`,
+  `start_angles`, `end_angles` và phương thức `sample_at(time_s)` nội suy tuyến tính theo thời gian.
+
+--------------------------------------------------------------------------------
+6. TỆP: src/motion/interpolation.py
+--------------------------------------------------------------------------------
+Mục đích:
+Sinh quỹ đạo đa khớp đồng bộ thời gian theo hai chế độ `linear` và `trapezoidal`, tôn trọng
+`max_speed_deg_s`, `max_accel_deg_s2` của từng khớp và tần số cập nhật `update_rate_hz`.
+
+Thành phần (`MotionInterpolator(robot_model)`):
+- `interpolate(start_angles_deg, target_angles_deg, mode=None, speed_scale=1.0, update_rate_hz=None, source="JOINT", speed_deg_s=None) -> Trajectory`:
+  + Kiểm tra hai đầu mút có cùng tập khớp và hợp lệ theo `JointConstraints`; kiểm tra `0 < speed_scale <= 1.0`.
+  + Nếu không có chuyển động (sai khác <= `1e-9` deg): trả về quỹ đạo 1 điểm tại `t = 0.0`, `duration_s = 0.0`.
+  + Chế độ `"linear"`: Tính thời gian tối thiểu `T = max(|delta_j| / v_eff_j)` theo từng khớp, lấy mẫu đều
+    theo `dt = 1 / update_rate_hz` và luôn chốt điểm cuối tại `t = T`.
+  + Chế độ `"trapezoidal"`: Dùng tham số hóa chuẩn hóa chung `s(t) ∈ [0, 1]` với thời gian tăng/giảm tốc
+    chung `t_a` (`_solve_trapezoidal_timing`):
+    * Giải tối thiểu thời gian `T` và `t_a ∈ [t_a_low, t_a_high]` sao cho mọi khớp đồng thời thỏa:
+      `D_j / (T - t_a) <= v_max_j` và `D_j / (t_a * (T - t_a)) <= a_max_j`.
+    * Hỗ trợ cả dạng hình thang (có đoạn giữ vận tốc đều) và dạng tam giác (quãng đường ngắn).
+    * Vì tất cả khớp dùng chung hệ số `s(t) ∈ [0, 1]` và miền ràng buộc `JointConstraints` là tập lồi,
+      mọi điểm trung gian trên quỹ đạo đều bảo đảm nằm trọn trong giới hạn đơn lẻ và giới hạn song song.
+- `interpolate_waypoints(waypoint_angles, ...) -> Trajectory`: Nối chuỗi nhiều đoạn quỹ đạo liên tiếp,
+  cộng dồn mốc thời gian liên tục không trùng lặp timestamp.
+
+--------------------------------------------------------------------------------
+7. TỆP: src/motion/motion_validator.py
+--------------------------------------------------------------------------------
+Mục đích:
+Kiểm định an toàn toàn bộ quỹ đạo trước khi gửi xuống bộ điều khiển hoặc phần cứng.
+
+Thành phần (`MotionValidator(robot_model, speed_tolerance_ratio=0.05, angle_tolerance_deg=1e-4)`):
+- `validate(trajectory) -> Trajectory`:
+  + Từ chối quỹ đạo rỗng, `duration_s` âm/NaN/Inf hoặc không khớp thời điểm waypoint cuối.
+  + Kiểm tra thời gian `time_s >= 0` và tăng nghiêm ngặt (`t[i] > t[i-1]`).
+  + Kiểm tra từng waypoint không chứa NaN/Inf, đủ danh sách khớp và thỏa `JointConstraints`
+    (bao gồm cả ràng buộc `elbow - shoulder`).
+  + Kiểm tra bước nhảy giữa hai waypoint liên tiếp:
+    `|angle[i] - angle[i-1]| <= max_speed_deg_s * dt * (1 + speed_tolerance_ratio) + angle_tolerance_deg`.
+    Nếu vượt ngưỡng (nhảy bước đột ngột), ném `MotionError`.
+- `is_valid(trajectory) -> bool`: Trả về `True`/`False` an toàn mà không làm gián đoạn luồng gọi.
+
+--------------------------------------------------------------------------------
+8. CÁC TỆP KIỂM THỬ ĐƠN VỊ (tests/unit/)
+--------------------------------------------------------------------------------
+- `tests/unit/test_fk.py`: Kiểm tra tư thế Home, quy ước trục xoay đế, khớp vai/khuỷu,
+  hình bình hành liên kết song song (`||A - R|| == link1_length_mm`), xoay TCP khi có
+  offset ngang `tcp_y`, kiểm tra đổi hình học thay đổi kết quả FK, từ chối NaN/vi phạm giới hạn.
+- `tests/unit/test_ik.py`: Kiểm tra `FK(IK(target)) ≈ target` trên lưới điểm khả dụng
+  (bao gồm cả TCP có `tcp_y != 0`), phát hiện điểm kỳ dị (`SingularityError`), điểm ngoài tầm
+  (`UnreachableTargetError`), điểm bị chặn bởi giới hạn khớp/song song (`JointLimitError`),
+  lựa chọn nghiệm gần nhất trong trường hợp đa nghiệm, và thay đổi thông số hình học làm
+  thay đổi nghiệm IK.
+- `tests/unit/test_workspace.py`: Kiểm tra `sample_workspace` trả về biên X/Y/Z/bán kính
+  nhất quán với các điểm mẫu, mọi điểm mẫu đều thỏa `JointConstraints`, `is_roughly_reachable`
+  khớp với kết quả thực tế và ảnh hưởng khi thay đổi giới hạn/hình học.
+- `tests/unit/test_motion_planning.py`: Kiểm tra nội suy `linear` và `trapezoidal`, đồng bộ
+  đa khớp, tuân thủ `max_speed_deg_s`, `max_accel_deg_s2`, `update_rate_hz`, nối đa đoạn
+  `interpolate_waypoints`, kiểm tra `MotionValidator` bắt lỗi quỹ đạo rỗng, thời gian không
+  tăng nghiêm ngặt, NaN/Inf, vượt giới hạn khớp/song song và bước nhảy tốc độ quá lớn, cùng
+  kiểm tra ranh giới phụ thuộc không import `PySide6`/`serial`/`gui`/`pyvista`.
+================================================================================

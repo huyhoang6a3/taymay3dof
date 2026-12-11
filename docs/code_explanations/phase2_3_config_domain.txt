@@ -1,0 +1,258 @@
+================================================================================
+GIẢI THÍCH MÃ NGUỒN - GIAI ĐOẠN 2 & 3 (CẤU HÌNH HÓA & MÔ HÌNH MIỀN ROBOT)
+================================================================================
+
+Lưu ý quy ước của dự án:
+Toàn bộ tệp mã nguồn Python (.py) KHÔNG chứa comment (#) hoặc docstring trực
+tiếp trong mã. Tài liệu này giải thích chi tiết mục đích, các lớp, phương thức
+và quy tắc nghiệp vụ/an toàn của toàn bộ tệp thuộc Giai đoạn 2 (Configuration)
+và Giai đoạn 3 (Domain).
+
+--------------------------------------------------------------------------------
+1. Tệp cấu hình JSON & Schema:
+   - configs/app_config.json
+   - configs/config_schema.json
+   - configs/profiles/EEZYbotARM_Mk2_Default.json
+--------------------------------------------------------------------------------
+Mục đích:
+Tách toàn bộ thông số hình học, giới hạn khớp, hiệu chuẩn servo PCA9685, cấu
+hình đầu kẹp, chuyển động, giao tiếp Serial và hiển thị 3D ra khỏi mã nguồn.
+
+Chi tiết:
+- configs/app_config.json:
+  Lưu profile đang hoạt động (`active_profile`: "EEZYbotARM_Mk2_Default") và
+  các đường dẫn tương đối (`profiles_dir`, `presets_dir`, `logs_dir`,
+  `ui_language`), tuyệt đối không hardcode đường dẫn tuyệt đối của máy cá nhân.
+- configs/config_schema.json:
+  JSON Schema chuẩn Draft 2020-12 dùng với thư viện `jsonschema`. Ràng buộc
+  chặt danh sách 4 khớp chuẩn (`base`, `shoulder`, `elbow`, `gripper`), kiểu dữ
+  liệu, `calibration_status` thuộc `["provisional", "in_progress", "calibrated"]`,
+  kênh PCA9685 (0..15), định dạng địa chỉ I2C hex, chiều quay (-1 hoặc 1) và
+  `additionalProperties: false` để phát hiện lỗi chính tả trường cấu hình.
+- configs/profiles/EEZYbotARM_Mk2_Default.json:
+  Profile tham chiếu mặc định ở trạng thái `calibration_status = "provisional"`.
+  Chứa thông số cơ cấu liên kết song song kiểu ABB IRB460 tạm thời:
+  `base_height_mm = 95.0`, `base_radial_offset_mm = 0.0`,
+  `link1_length_mm = 135.0`, `link2_length_mm = 147.0`,
+  `rear_lever_length_mm = 50.0`, `parallel_link_length_mm = 135.0`,
+  `wrist_horizontal_offset_mm = 35.0`, `wrist_vertical_offset_mm = 0.0`,
+  `tcp_offset_mm = [45.0, 0.0, -15.0]`, cùng 4 kênh servo CH0..CH3 tại `0x40`
+  (50 Hz) và ràng buộc tương đối `elbow - shoulder` trong `[-45.0, 75.0]` độ.
+
+--------------------------------------------------------------------------------
+2. Tệp: src/configuration/models.py
+--------------------------------------------------------------------------------
+Mục đích:
+Định nghĩa các mô hình dữ liệu chuẩn (dataclass) cho cấu hình ứng dụng,
+profile robot và preset tư thế, hỗ trợ chuyển đổi hai chiều `from_dict`/`to_dict`
+kèm kiểm tra kiểu dữ liệu chặt chẽ (loại trừ `bool` lọt vào trường số/nguyên).
+
+Các hằng số & lớp:
+- CANONICAL_JOINTS = ("base", "shoulder", "elbow", "gripper")
+- KINEMATIC_JOINTS = ("base", "shoulder", "elbow") (Gripper là cơ cấu chấp hành
+  độc lập, không phải bậc tự do trong không gian Descartes XYZ).
+- CALIBRATION_STATUSES = ("provisional", "in_progress", "calibrated")
+- GeometryConfig: 9 tham số hình học của cơ cấu liên kết song song IRB460 + TCP.
+- CoordinateFrameConfig: Mô tả hệ tọa độ gốc, đơn vị (mm, deg), hướng 0° của Base.
+- JointConfig: Tên khớp, loại khớp (`revolute`), góc min/max, `zero_offset_deg`,
+  `direction`, `home_angle_deg`, tốc độ/gia tốc tối đa và cờ `enabled`.
+- RelativeConstraintsConfig: Giới hạn hiệu góc `elbow_minus_shoulder_min_deg`
+  và `elbow_minus_shoulder_max_deg` của cơ cấu thanh truyền song song.
+- ServoConfig: Kênh PCA9685, địa chỉ I2C, tần số PWM, dải xung `min_pulse_us`/
+  `max_pulse_us`/`neutral_pulse_us`, dải góc servo, chiều quay, offset, model.
+- GripperConfig: Góc mở/đóng, giới hạn min/max, tốc độ và loại đầu kẹp.
+- MotionConfig: Tốc độ mặc định, chế độ nội suy, tần số cập nhật, bước Jog.
+- CommunicationConfig: Cổng Serial, baudrate, timeout kết nối và timeout lệnh.
+- VisualizationConfig: Độ lệch mesh (`mesh_offsets`), bảng màu (`colors`) và
+  tùy chọn hiển thị vùng làm việc (`show_workspace`).
+- RobotProfile: Gom toàn bộ các nhóm cấu hình trên cùng metadata (`profile_name`,
+  `schema_version`, `calibration_status`, `updated_at`, `notes`).
+- AppConfig & JointPreset: Mô hình cho `app_config.json` và preset tư thế khớp.
+
+--------------------------------------------------------------------------------
+3. Tệp: src/configuration/config_validator.py
+--------------------------------------------------------------------------------
+Mục đích:
+Kiểm tra tính hợp lệ toàn diện của profile trước khi nạp, lưu hoặc áp dụng,
+đồng thời phát hiện sự thay đổi đáng kể của vùng làm việc (workspace).
+
+Thành phần:
+- WorkspaceChangeReport (dataclass bất biến): Chứa `has_significant_change`,
+  danh sách trường thay đổi `changed_fields`, độ lệch tương đối lớn nhất,
+  độ lệch tầm với `max_reach_delta_mm` và danh sách cảnh báo `warnings`.
+- ConfigValidator:
+  + `validate_schema(data)`: Kiểm tra từ điển JSON bằng `Draft202012Validator`
+    từ `configs/config_schema.json`, ném `ValidationError` kèm vị trí trường lỗi.
+  + `validate_profile(profile_or_dict)`: Chạy kiểm tra schema và toàn bộ quy tắc
+    nghiệp vụ, bao gồm:
+    * Kiểm tra `calibration_status` và đủ 4 khớp chuẩn.
+    * Kiểm tra mọi chiều dài khâu (`base_height_mm`, `link1_length_mm`,
+      `link2_length_mm`, `rear_lever_length_mm`, `parallel_link_length_mm`) > 0,
+      không chứa NaN/Inf.
+    * Kiểm tra `min_angle_deg < max_angle_deg`, `home_angle_deg` nằm trong dải
+      giới hạn khớp, và tư thế Home thỏa `relative_constraints`.
+    * Kiểm tra không trùng kênh PCA9685, địa chỉ I2C hex hợp lệ trong `0x03..0x77`,
+      `min_pulse_us < max_pulse_us < chu_ky_PWM`, `neutral_pulse_us` nằm trong
+      `[min_pulse_us, max_pulse_us]`, và dải góc khớp ánh xạ nằm trọn trong dải
+      góc servo cho phép.
+    * Kiểm tra thông số đầu kẹp nằm trong giới hạn khớp `gripper`.
+  + `detect_workspace_changes(old_profile, new_profile, ...)`: So sánh thông số
+    hình học, TCP, giới hạn khớp động học và ràng buộc tương đối để cảnh báo
+    khi cần tính lại FK/IK/workspace.
+
+--------------------------------------------------------------------------------
+4. Tệp: src/configuration/config_manager.py
+--------------------------------------------------------------------------------
+Mục đích:
+Quản lý vòng đời tệp cấu hình profile JSON trên đĩa với cơ chế sao lưu an toàn
+và khóa bảo vệ khi robot đang chuyển động.
+
+Thành phần (`ConfigManager`):
+- Khởi tạo nhận đường dẫn tùy chọn hoặc tự phân giải gốc dự án qua
+  `Path(__file__).resolve().parents[2]`.
+- `load_app_config` / `save_app_config`: Đọc/ghi `configs/app_config.json`.
+- `list_profiles`, `get_active_profile_name`, `get_active_profile`, `load_profile`:
+  Liệt kê, đọc và xác thực profile theo tên an toàn (chống path traversal).
+- `save_profile(profile, robot_is_moving=False)`: Xác thực profile, tạo bản sao
+  lưu trước đó vào `.backups/<name>.backup.json` rồi mới ghi đè. Ném
+  `SafetyViolationError` nếu `robot_is_moving=True` khi sửa profile đang hoạt động.
+- `create_profile`, `duplicate_profile`, `delete_profile`: Tạo mới, nhân bản và
+  xóa profile (cấm xóa profile mặc định hoặc profile đang hoạt động).
+- `switch_profile` / `apply_profile`: Sao lưu profile hiện tại trước khi chuyển
+  đổi; từ chối ngay (`SafetyViolationError`) nếu `robot_is_moving=True`.
+- `import_profile` / `export_profile`: Nhập/xuất profile JSON có kiểm tra hợp lệ.
+- `restore_default` / `restore_backup` / `has_backup`: Khôi phục cấu hình mặc
+  định hoặc bản sao lưu gần nhất (cũng chặn khi `robot_is_moving=True`).
+- `preview_workspace_impact`: Gọi `ConfigValidator.detect_workspace_changes` để
+  xem trước tác động lên vùng làm việc.
+
+--------------------------------------------------------------------------------
+5. Tệp: src/configuration/preset_manager.py
+--------------------------------------------------------------------------------
+Mục đích:
+Quản lý CRUD các tư thế khớp (preset) tách riêng theo từng profile trong
+`data/presets/<profile_name>.json`, bảo đảm mọi preset đều hợp lệ với cấu hình
+giới hạn khớp hiện tại trước khi lưu hoặc trả về để thực thi.
+
+Thành phần (`PresetManager`):
+- `list_presets`, `create_preset`, `get_preset`, `get_all_presets`,
+  `update_preset`, `delete_preset`, `validate_preset`.
+- Luôn dùng `JointConstraints.from_profile(profile).validate_joints(..., require_all=True)`
+  trước khi lưu preset mới/cập nhật và trước khi trả về ở `get_preset` (khi
+  `validate=True`), giúp ngăn việc gọi lại preset cũ sau khi người dùng thu hẹp
+  giới hạn khớp trên robot.
+
+--------------------------------------------------------------------------------
+6. Tệp: src/domain/geometry.py
+--------------------------------------------------------------------------------
+Mục đích:
+Biểu diễn hình học bất biến (`RobotGeometry`) của tay máy ở tầng Domain, tách
+rời khỏi cấu trúc tuần tự hóa JSON.
+
+Thành phần (`RobotGeometry`):
+- Kiểm tra tính hữu hạn và dương của các kích thước thanh truyền trong
+  `__post_init__`, ném `ValidationError` nếu sai.
+- `from_config(GeometryConfig)` / `to_config()`: Chuyển đổi qua lại với tầng cấu hình.
+- `shoulder_pivot_local()`: Trả về tọa độ khớp Vai cục bộ `(base_radial_offset_mm, 0.0, base_height_mm)`.
+- `total_end_effector_offset_mm`, `max_planar_reach_mm`, `min_planar_reach_mm`:
+  Các thuộc tính hình học dùng cho động học và ước lượng vùng làm việc.
+
+--------------------------------------------------------------------------------
+7. Tệp: src/domain/constraints.py
+--------------------------------------------------------------------------------
+Mục đích:
+Kiểm tra và kẹp an toàn giới hạn từng khớp đơn lẻ lẫn ràng buộc góc tương đối
+của cơ cấu liên kết song song ABB IRB460.
+
+Thành phần:
+- `JointLimit` (dataclass bất biến): Giới hạn min/max và trạng thái `enabled`.
+- `JointConstraints`:
+  + `from_profile(profile)`: Khởi tạo từ `RobotProfile`.
+  + `check_single_joint(joint_name, angle_deg)`: Kiểm tra khớp có bật và góc
+    nằm trong `[min_angle_deg, max_angle_deg]`, ném `JointLimitError` nếu vượt.
+  + `check_relative_constraints(shoulder_deg, elbow_deg)`: Kiểm tra
+    `elbow_minus_shoulder_min_deg <= elbow - shoulder <= elbow_minus_shoulder_max_deg`
+    để tránh kẹt hoặc va chạm cơ cấu thanh truyền song song.
+  + `validate_joints(angles, require_all=False)`: Kiểm tra tên khớp, góc đơn
+    lẻ và ràng buộc tương đối (khi có cả `shoulder` và `elbow`).
+  + `clamp_joints(angles)` & `is_within_limits(angles)`: Kẹp góc về miền hợp lệ
+    và kiểm tra nhanh dạng boolean.
+
+--------------------------------------------------------------------------------
+8. Tệp: src/domain/servo_mapping.py
+--------------------------------------------------------------------------------
+Mục đích:
+Ánh xạ hai chiều giữa góc khớp (joint angle), góc servo (servo angle), độ rộng
+xung PWM (microsecond) và giá trị tick 12-bit (0..4095) của mạch PCA9685.
+
+Thành phần (`ServoMapper`):
+- Công thức chuyển đổi góc thuận/nghịch:
+  `servo_angle = servo.zero_offset_deg + effective_dir * (joint_angle - joint.zero_offset_deg)`
+  với `effective_dir = joint.direction * servo.direction` (+1 hoặc -1), bảo đảm
+  hai hàm `joint_angle_to_servo_angle` và `servo_angle_to_joint_angle` là nghịch
+  đảo chính xác của nhau.
+- Ánh xạ xung PWM tuyến tính theo `[servo.min_angle_deg, servo.max_angle_deg]`
+  <-> `[servo.min_pulse_us, servo.max_pulse_us]` qua `joint_angle_to_pulse_us`
+  và `pulse_us_to_joint_angle`.
+- Ánh xạ xung sang tick PCA9685 12-bit (`PCA9685_RESOLUTION = 4096`) theo tần
+  số `pwm_frequency_hz` qua `pulse_us_to_pca9685_tick` và `pca9685_tick_to_pulse_us`,
+  cùng các hàm tiện ích `joint_angle_to_pca9685_tick`, `pca9685_tick_to_joint_angle`,
+  `map_joints_to_pulses` và `get_channel`.
+- Mọi hàm đều hỗ trợ `clamp=False` (mặc định kiểm tra nghiêm ngặt và ném
+  `JointLimitError`/`ValidationError` khi vượt ngưỡng an toàn) hoặc `clamp=True`
+  (kẹp về ngưỡng an toàn đã khai báo).
+
+--------------------------------------------------------------------------------
+9. Tệp: src/domain/robot_state.py
+--------------------------------------------------------------------------------
+Mục đích:
+Lưu trữ trạng thái thời gian thực của robot, phân biệt rạch ròi giữa giá trị yêu
+cầu, giá trị lệnh ước tính và giá trị đo thực tế từ cảm biến (khi có).
+
+Thành phần:
+- `ControlMode` (Enum): `JOINT`, `CARTESIAN`, `CALIBRATION`.
+- `RobotState` (dataclass):
+  + Theo dõi đầy đủ: `requested_cartesian`, `calculated_target_joints`,
+    `commanded_joints`, `estimated_joints`, `estimated_cartesian`,
+    `measured_joints=None`, `measured_cartesian=None`,
+    `has_position_feedback=False`, `mode`, `is_moving`, `is_armed`, `is_estopped`,
+    `active_profile_name`, `is_calibrated`, `last_updated_at`.
+  + `record_command(...)`, `update_estimated_state(...)`,
+    `set_measured_feedback(...)`: Cập nhật trạng thái có kiểm soát.
+  + `position_source_label`: Trả về `"measured"` chỉ khi có phản hồi đo thực tế,
+    ngược lại trả về `"estimated_from_command"` để giao diện hiển thị minh bạch.
+  + `snapshot()`: Tạo bản sao độc lập an toàn cho GUI/luồng đọc.
+
+--------------------------------------------------------------------------------
+10. Tệp: src/domain/robot_model.py
+--------------------------------------------------------------------------------
+Mục đích:
+Lớp tổng hợp miền (`RobotModel`) bao bọc `RobotProfile`, cung cấp giao diện
+thống nhất cho tầng động học, điều khiển và giao diện.
+
+Thành phần (`RobotModel`):
+- Khởi tạo đồng bộ `RobotGeometry`, `JointConstraints` và `ServoMapper` từ
+  `RobotProfile`.
+- Thuộc tính `is_calibrated`: Chỉ trả về `True` khi `calibration_status == "calibrated"`.
+- Thuộc tính `cartesian_hardware_allowed`: Khóa điều khiển Cartesian phần cứng
+  khi robot chưa hiệu chuẩn (`is_calibrated == False`).
+- Cung cấp `home_angles`, `canonical_joints`, `kinematic_joints`,
+  `validate_joint_targets`, `clamp_joint_targets`, `get_joint_config`,
+  `get_servo_config`.
+
+--------------------------------------------------------------------------------
+11. Các tệp kiểm thử đơn vị (Giai đoạn 2 & 3)
+--------------------------------------------------------------------------------
+- tests/unit/test_config.py: Kiểm tra `app_config.json`, `config_schema.json`,
+  `EEZYbotARM_Mk2_Default.json`, mọi quy tắc nghiệp vụ của `ConfigValidator`,
+  `detect_workspace_changes`, toàn bộ vòng đời `ConfigManager` (bao gồm sao lưu,
+  khôi phục, từ chối khi `robot_is_moving=True`) và CRUD + kiểm tra giới hạn
+  của `PresetManager`.
+- tests/unit/test_geometry_and_model.py: Kiểm tra `RobotGeometry`,
+  `RobotModel.is_calibrated`, `RobotState` (phân biệt ước tính và đo thực tế)
+  và kiểm tra ranh giới phụ thuộc bằng AST (không import PySide6/serial/gui/pyvista).
+- tests/unit/test_servo_mapping.py: Kiểm tra ánh xạ hai chiều góc-servo-xung-tick
+  PCA9685 12-bit, chiều quay đảo ngược, offset khác 0 và kẹp/báo lỗi giới hạn.
+- tests/unit/test_constraints.py: Kiểm tra giới hạn khớp đơn lẻ, ràng buộc tương
+  đối `elbow - shoulder`, lỗi NaN/khớp lạ và hàm `clamp_joints`.
+================================================================================

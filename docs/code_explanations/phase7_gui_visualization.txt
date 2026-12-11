@@ -1,0 +1,157 @@
+================================================================================
+GIẢI THÍCH MÃ NGUỒN - GIAI ĐOẠN 7 (MÔ PHỎNG 3D, GIAO DIỆN PYSIDE6 TIẾNG VIỆT & ENTRY POINT)
+================================================================================
+
+Lưu ý quy ước của dự án:
+Toàn bộ tệp mã nguồn Python (.py) KHÔNG chứa comment (#) hoặc docstring nội tuyến,
+và tệp giao diện Qt StyleSheet (.qss) KHÔNG chứa comment /* */ hoặc //.
+Tài liệu này giải thích chi tiết thiết kế, cấu trúc lớp, luồng dữ liệu và cơ chế
+an toàn của toàn bộ Giai đoạn 7.
+
+--------------------------------------------------------------------------------
+1. Tệp: src/visualization/scene_builder.py
+--------------------------------------------------------------------------------
+Mục đích:
+Chuyển đổi dữ liệu thuần đọc (read-only) từ `FKResult`, `RobotModel`,
+`WorkspaceSummary` và `Trajectory` (tùy chọn khi xem trước) thành các đối tượng
+hình học 3D chuẩn hóa (`RobotSceneData`), hoàn toàn tách biệt khỏi thư viện dựng
+hình cụ thể (PyVista hay Matplotlib) và không bao giờ gọi phần cứng.
+
+Thành phần chính:
+- `LinkPrimitive`: Mô tả một đoạn thanh nối giữa `start_mm` và `end_mm` kèm vai
+  trò (`base`, `main_arm`, `forearm`, `parallel_link`, `gripper`), màu sắc lấy từ
+  `VisualizationConfig` của profile và bán kính ống vẽ 3D.
+- `JointPrimitive`: Mô tả vị trí khớp cầu 3D (`base_pivot`, `shoulder_pivot`,
+  `elbow_joint`, `rear_lever_tip`, `parallel_anchor`, `wrist`).
+- `FrameAxesPrimitive`: Mô tả hệ trục tọa độ gốc (Base Frame) tại `(0, 0, 0)` và
+  hệ trục TCP tại đầu công tác (xoay theo góc `base`).
+- `MeshSpec`: Mô tả tệp STL tùy chọn trong `assets/meshes/` (`base.stl`,
+  `main_arm.stl`, `forearm.stl`, `gripper.stl`) kèm `mesh_offsets` từ profile.
+- `SceneBuilder.build_scene(...)`:
+  + Phân loại từng đoạn trong `fk_result.link_segments` bao gồm đầy đủ cơ cấu
+    liên kết song song ABB IRB460 (`shoulder -> rear_lever_tip`,
+    `elbow -> parallel_anchor`, `rear_lever_tip -> parallel_anchor`).
+  + Lấy mẫu đám mây điểm vùng làm việc (`WorkspaceSummary.sample_points`) để hiển
+    thị không gian với một cách nhẹ nhàng.
+  + Nếu có `preview_trajectory`, tính tọa độ TCP qua `ForwardKinematics` để dựng
+    đường polyline quỹ đạo xem trước màu vàng.
+  + Quét `assets/meshes/` qua `inspect_mesh_files` để báo danh sách STL có sẵn
+    và còn thiếu.
+
+--------------------------------------------------------------------------------
+2. Tệp: src/visualization/robot_visualizer.py
+--------------------------------------------------------------------------------
+Mục đích:
+Cung cấp widget `RobotVisualizerWidget(QWidget)` hiển thị 3D thời gian thực
+cho EEZYbotARM Mk2, hỗ trợ cả PyVistaQt (`QtInteractor`) lẫn chế độ dự phòng tự
+động bằng Matplotlib 3D (`FigureCanvasQTAgg`).
+
+Thành phần chính:
+- `RobotVisualizerWidget(parent=None, backend="auto", meshes_dir=None)`:
+  + Khi `backend="auto"`: tự động dùng Matplotlib 3D nếu
+    `QT_QPA_PLATFORM=offscreen`, ngược lại ưu tiên khởi tạo `QtInteractor` của
+    PyVistaQt và tự động lùi về Matplotlib 3D nếu VTK/OpenGL không khả dụng.
+  + `update_scene(fk_result, robot_model, workspace_summary, preview_trajectory)`:
+    gọi `SceneBuilder.build_scene` và vẽ lại khung 3D.
+  + Điều khiển góc nhìn camera (`set_camera_view`: `isometric`, `top`, `front`,
+    `side`, `reset_camera`) và bật/tắt lớp hiển thị (`set_show_axes`,
+    `set_show_workspace`, `set_show_trajectory`, `set_show_meshes`).
+  + `close_visualizer()`: đóng `QtInteractor` sạch sẽ khi thoát ứng dụng.
+
+--------------------------------------------------------------------------------
+3. Tệp: gui/styles/theme.qss
+--------------------------------------------------------------------------------
+Mục đích:
+Định kiểu giao diện desktop hiện đại nền tối dễ quan sát trong xưởng/lab, làm nổi
+bật các thẻ trạng thái an toàn (`#badgeOk`, `#badgeWarn`, `#badgeDanger`,
+`#badgeNeutral`) và nút Dừng khẩn cấp màu đỏ tương phản cao (`#estopButton`).
+Không chứa bất kỳ comment CSS nào.
+
+--------------------------------------------------------------------------------
+4. Các Widget tái sử dụng (gui/widgets/)
+--------------------------------------------------------------------------------
+- `gui/widgets/safety_banner.py` (`SafetyBanner`):
+  Thanh cảnh báo an toàn liên tục hiển thị: chế độ kết nối (Chưa kết nối /
+  Offline Mock / Serial COM thật), trạng thái Arm (`CHƯA ARM` / `ĐÃ ARM`),
+  trạng thái hiệu chuẩn (`Chưa hiệu chuẩn (provisional)` / `in_progress` /
+  `calibrated`) và cờ E-STOP nổi bật khi kích hoạt.
+- `gui/widgets/joint_slider_widget.py` (`JointSliderWidget`):
+  Widget điều khiển từng khớp gồm nhãn tiếng Việt, giới hạn `[min .. max]`, thanh
+  trượt `QSlider`, ô nhập `QDoubleSpinBox`, nút bước `-`/`+`, nút `Đặt`, và nhãn
+  hiển thị giá trị đã gửi lệnh (`Lệnh`) song song giá trị ước tính (`Ước tính`).
+- `gui/widgets/coordinate_frame_dialog.py` (`CoordinateFrameDialog`):
+  Hộp thoại trực quan giải thích gốc tọa độ O, các trục +X/+Y/+Z theo quy tắc bàn
+  tay phải, quy ước chiều quay góc khớp và độ lệch TCP offset trước khi điều
+  khiển Descartes.
+
+--------------------------------------------------------------------------------
+5. Các Panel chức năng tiếng Việt (gui/panels/)
+--------------------------------------------------------------------------------
+- `gui/panels/dashboard_panel.py` (`DashboardPanel` - Tab "Tổng quan"):
+  Hiển thị trạng thái kết nối, cổng COM/baudrate, chế độ điều khiển, profile
+  đang dùng, trạng thái chuyển động, Arm, E-STOP; hiển thị tọa độ XYZ & góc khớp
+  với nhãn rõ ràng `"Giá trị ước tính theo lệnh (chưa có encoder)"`; cảnh báo an
+  toàn và ghi chú giới hạn của E-STOP phần mềm.
+- `gui/panels/joint_panel.py` (`JointControlPanel` - Tab "Điều khiển khớp"):
+  Điều khiển 3 khớp động học (`base`, `shoulder`, `elbow`), tách riêng cụm
+  `"Cơ cấu đầu kẹp độc lập (Gripper)"` (kèm nút Mở kẹp / Đóng kẹp gọi
+  `GripperController`), nút `Về vị trí Home` có hộp thoại xác nhận trước khi
+  chạy (`confirmed=True`), và quản lý Preset (chạy, lưu mới, xóa).
+- `gui/panels/cartesian_panel.py` (`CartesianControlPanel` - Tab "Điều khiển tọa độ"):
+  Nhập tọa độ X/Y/Z (mm), Jog theo trục X±/Y±/Z± với bước chọn từ profile, nút
+  `Xem trước (Preview)` hiển thị nghiệm IK, sai số ước tính, thời gian quỹ đạo
+  và vẽ đường quỹ đạo lên khung 3D mà không gửi phần cứng, và nút `Di chuyển (MOVE)`
+  tuân thủ khóa hiệu chuẩn trên phần cứng thật.
+- `gui/panels/calibration_panel.py` (`CalibrationPanel` - Tab "Hiệu chuẩn"):
+  Thử xung PWM từng kênh (`test_servo_pulse`, chỉ bật khi đã Arm), tắt xung PWM,
+  chỉnh `zero_offset`, chiều quay, min/max góc & xung PWM, hiệu chuẩn nhanh hình
+  học và danh sách 4 mục kiểm tra xác nhận trước khi chuyển trạng thái
+  `calibrated`.
+- `gui/panels/config_panel.py` (`ConfigPanel` - Tab "Cấu hình robot"):
+  Biểu mẫu đầy đủ theo nhóm (Hình học, Giới hạn khớp & ràng buộc tương đối,
+  Servo/PCA9685, Đầu kẹp, Chuyển động, Truyền thông) cùng các nút: Tải profile,
+  Lưu, Lưu thành, Nhân bản, Xóa, Nhập JSON, Xuất JSON, Khôi phục mặc định, Khôi
+  phục bản trước, Kiểm tra (Validate), Áp dụng (Apply — từ chối nếu robot đang
+  chuyển động).
+- `gui/panels/simulation_panel.py` (`SimulationPanel` - Tab "Mô phỏng 3D"):
+  Chuyển góc camera (Isometric/Top/Front/Side), đặt lại camera, bật/tắt trục tọa
+  độ, vùng làm việc, quỹ đạo xem trước, mô hình STL, tính lại vùng làm việc và
+  xem trạng thái tệp STL trong `assets/meshes/`.
+- `gui/panels/logs_panel.py` (`LogsPanel` - Tab "Nhật ký"):
+  Kết nối với `EventBusLogHandler` thông qua `Signal` của Qt để đảm bảo an toàn
+  đa luồng, hỗ trợ lọc theo mức log (`DEBUG`/`INFO`/`WARNING`/`ERROR`) và xóa
+  hiển thị.
+
+--------------------------------------------------------------------------------
+6. Cửa sổ chính & Điểm khởi chạy (gui/main_window.py & app/main.py)
+--------------------------------------------------------------------------------
+- `gui/main_window.py` (`MainWindow`):
+  + Thanh tiêu đề cố định trên mọi tab: chọn chế độ Offline Mock / Serial COM,
+    chọn cổng COM + Làm mới + Baudrate, Kết nối/Ngắt kết nối, Arm/Disarm tường
+    minh, chỉ báo Profile đang dùng, nút `Đặt lại E-STOP` và nút đỏ nổi bật
+    `DỪNG KHẨN CẤP (STOP)`.
+  + Bố cục chia đôi (`QSplitter`): bên trái là 7 tab điều khiển, bên phải là khung
+    mô phỏng 3D `RobotVisualizerWidget` luôn hiển thị trực quan song song.
+  + Không bao giờ tự kết nối phần cứng hay tự chạy về Home khi khởi động; luôn
+    giao tiếp qua `ApplicationController` và các controller con; đóng kết nối &
+    logger sạch sẽ trong `cleanup()` / `closeEvent()`.
+- `app/main.py`:
+  + Giữ nguyên `get_project_root()`, `run_self_check(...)` và cờ `--check` cho
+    CLI và bộ kiểm thử nền tảng.
+  + Khi chạy mặc định không có `--check`, gọi `launch_gui()` (nạp động
+    `PySide6.QtWidgets`, `app.application` và `gui.main_window` bằng `importlib`
+    để bảo toàn ranh giới phụ thuộc tĩnh của gói `app/`) để khởi chạy giao diện
+    PySide6 đầy đủ.
+
+--------------------------------------------------------------------------------
+7. Kiểm thử GUI (tests/gui/test_gui_smoke.py)
+--------------------------------------------------------------------------------
+Kiểm thử khói toàn diện dưới chế độ `QT_QPA_PLATFORM=offscreen`:
+- Xác nhận khởi động an toàn không gửi lệnh phần cứng và không tự động Home.
+- Kiểm tra `SceneBuilder` và `RobotVisualizerWidget` (cơ cấu song song IRB460,
+  quỹ đạo xem trước, các góc camera và bật/tắt lớp).
+- Duyệt toàn bộ 7 tab tiếng Việt, thao tác thanh trượt khớp, điều khiển đầu kẹp
+  độc lập, xem trước và chạy Cartesian ở chế độ Offline Mock.
+- Kiểm tra hộp thoại `CoordinateFrameDialog`, xác thực và khóa áp dụng cấu hình
+  khi đang chuyển động, kích hoạt và đặt lại E-STOP, tiếp nhận nhật ký thời gian
+  thực qua `EventBusLogHandler` và ranh giới phụ thuộc tầng Presentation.

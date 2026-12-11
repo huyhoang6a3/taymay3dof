@@ -1,0 +1,274 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EEZYbotARM Mk2 Robot Profile Schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "profile_name",
+    "schema_version",
+    "calibration_status",
+    "updated_at",
+    "notes",
+    "geometry",
+    "coordinate_frame",
+    "joints",
+    "relative_constraints",
+    "servos",
+    "gripper",
+    "motion",
+    "communication",
+    "visualization"
+  ],
+  "properties": {
+    "profile_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "schema_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "calibration_status": {
+      "type": "string",
+      "enum": ["provisional", "in_progress", "calibrated"]
+    },
+    "updated_at": {
+      "type": "string",
+      "minLength": 1
+    },
+    "notes": {
+      "type": "string"
+    },
+    "geometry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "base_height_mm",
+        "base_radial_offset_mm",
+        "link1_length_mm",
+        "link2_length_mm",
+        "rear_lever_length_mm",
+        "parallel_link_length_mm",
+        "wrist_horizontal_offset_mm",
+        "wrist_vertical_offset_mm",
+        "tcp_offset_mm"
+      ],
+      "properties": {
+        "base_height_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "base_radial_offset_mm": { "type": "number" },
+        "link1_length_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "link2_length_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "rear_lever_length_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "parallel_link_length_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "wrist_horizontal_offset_mm": { "type": "number", "minimum": 0 },
+        "wrist_vertical_offset_mm": { "type": "number" },
+        "tcp_offset_mm": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "type": "number" }
+        }
+      }
+    },
+    "coordinate_frame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "origin_description",
+        "x_axis",
+        "y_axis",
+        "z_axis",
+        "length_unit",
+        "angle_unit",
+        "base_zero_direction",
+        "right_handed"
+      ],
+      "properties": {
+        "origin_description": { "type": "string", "minLength": 1 },
+        "x_axis": { "type": "string", "minLength": 1 },
+        "y_axis": { "type": "string", "minLength": 1 },
+        "z_axis": { "type": "string", "minLength": 1 },
+        "length_unit": { "type": "string", "enum": ["mm"] },
+        "angle_unit": { "type": "string", "enum": ["deg"] },
+        "base_zero_direction": { "type": "string", "minLength": 1 },
+        "right_handed": { "type": "boolean" }
+      }
+    },
+    "joints": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "shoulder", "elbow", "gripper"],
+      "properties": {
+        "base": { "$ref": "#/$defs/joint_config" },
+        "shoulder": { "$ref": "#/$defs/joint_config" },
+        "elbow": { "$ref": "#/$defs/joint_config" },
+        "gripper": { "$ref": "#/$defs/joint_config" }
+      }
+    },
+    "relative_constraints": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "elbow_minus_shoulder_min_deg",
+        "elbow_minus_shoulder_max_deg"
+      ],
+      "properties": {
+        "elbow_minus_shoulder_min_deg": { "type": "number" },
+        "elbow_minus_shoulder_max_deg": { "type": "number" }
+      }
+    },
+    "servos": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "shoulder", "elbow", "gripper"],
+      "properties": {
+        "base": { "$ref": "#/$defs/servo_config" },
+        "shoulder": { "$ref": "#/$defs/servo_config" },
+        "elbow": { "$ref": "#/$defs/servo_config" },
+        "gripper": { "$ref": "#/$defs/servo_config" }
+      }
+    },
+    "gripper": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "open_angle_deg",
+        "close_angle_deg",
+        "min_angle_deg",
+        "max_angle_deg",
+        "speed_deg_s",
+        "tool_type"
+      ],
+      "properties": {
+        "open_angle_deg": { "type": "number" },
+        "close_angle_deg": { "type": "number" },
+        "min_angle_deg": { "type": "number" },
+        "max_angle_deg": { "type": "number" },
+        "speed_deg_s": { "type": "number", "exclusiveMinimum": 0 },
+        "tool_type": { "type": "string", "minLength": 1 }
+      }
+    },
+    "motion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "default_speed_deg_s",
+        "interpolation_mode",
+        "update_rate_hz",
+        "cartesian_jog_steps_mm",
+        "joint_jog_steps_deg"
+      ],
+      "properties": {
+        "default_speed_deg_s": { "type": "number", "exclusiveMinimum": 0 },
+        "interpolation_mode": { "type": "string", "minLength": 1 },
+        "update_rate_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "cartesian_jog_steps_mm": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "number", "exclusiveMinimum": 0 }
+        },
+        "joint_jog_steps_deg": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "number", "exclusiveMinimum": 0 }
+        }
+      }
+    },
+    "communication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "baudrate", "timeout_s", "command_timeout_s"],
+      "properties": {
+        "port": { "type": "string" },
+        "baudrate": { "type": "integer", "exclusiveMinimum": 0 },
+        "timeout_s": { "type": "number", "exclusiveMinimum": 0 },
+        "command_timeout_s": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "visualization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mesh_offsets", "colors", "show_workspace"],
+      "properties": {
+        "mesh_offsets": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": { "type": "number" }
+          }
+        },
+        "colors": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "show_workspace": { "type": "boolean" },
+        "mesh_files": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "joint_config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "joint_type",
+        "min_angle_deg",
+        "max_angle_deg",
+        "zero_offset_deg",
+        "direction",
+        "home_angle_deg",
+        "max_speed_deg_s",
+        "max_accel_deg_s2",
+        "enabled"
+      ],
+      "properties": {
+        "name": { "type": "string", "enum": ["base", "shoulder", "elbow", "gripper"] },
+        "joint_type": { "type": "string", "enum": ["revolute"] },
+        "min_angle_deg": { "type": "number" },
+        "max_angle_deg": { "type": "number" },
+        "zero_offset_deg": { "type": "number" },
+        "direction": { "type": "integer", "enum": [-1, 1] },
+        "home_angle_deg": { "type": "number" },
+        "max_speed_deg_s": { "type": "number", "exclusiveMinimum": 0 },
+        "max_accel_deg_s2": { "type": "number", "exclusiveMinimum": 0 },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "servo_config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channel",
+        "pca9685_address",
+        "pwm_frequency_hz",
+        "min_pulse_us",
+        "max_pulse_us",
+        "neutral_pulse_us",
+        "min_angle_deg",
+        "max_angle_deg",
+        "direction",
+        "zero_offset_deg",
+        "servo_model"
+      ],
+      "properties": {
+        "channel": { "type": "integer", "minimum": 0, "maximum": 15 },
+        "pca9685_address": { "type": "string", "pattern": "^0[xX][0-9a-fA-F]{2}$" },
+        "pwm_frequency_hz": { "type": "integer", "minimum": 24, "maximum": 1526 },
+        "min_pulse_us": { "type": "integer", "exclusiveMinimum": 0 },
+        "max_pulse_us": { "type": "integer", "exclusiveMinimum": 0 },
+        "neutral_pulse_us": { "type": "integer", "exclusiveMinimum": 0 },
+        "min_angle_deg": { "type": "number" },
+        "max_angle_deg": { "type": "number" },
+        "direction": { "type": "integer", "enum": [-1, 1] },
+        "zero_offset_deg": { "type": "number" },
+        "servo_model": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

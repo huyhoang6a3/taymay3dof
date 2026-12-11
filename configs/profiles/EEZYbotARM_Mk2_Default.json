@@ -1,0 +1,174 @@
+{
+  "profile_name": "EEZYbotARM_Mk2_Default",
+  "schema_version": "1.0.0",
+  "calibration_status": "provisional",
+  "updated_at": "2026-12-12T00:00:00Z",
+  "notes": "PROVISIONAL DEFAULT PROFILE (CHUA HIEU CHUAN): Cac thong so hinh hoc co cau lien ket song song ABB IRB460 (ty le 1:7), gioi han khop, va xung servo PCA9685 trong tep nay chi la gia tri tham chieu tam thoi. Phai do dac va hieu chuan tren robot thuc te truoc khi mo khoa dieu khien Cartesian tren phan cung that.",
+  "geometry": {
+    "base_height_mm": 95.0,
+    "base_radial_offset_mm": 0.0,
+    "link1_length_mm": 135.0,
+    "link2_length_mm": 147.0,
+    "rear_lever_length_mm": 50.0,
+    "parallel_link_length_mm": 135.0,
+    "wrist_horizontal_offset_mm": 35.0,
+    "wrist_vertical_offset_mm": 0.0,
+    "tcp_offset_mm": [45.0, 0.0, -15.0]
+  },
+  "coordinate_frame": {
+    "origin_description": "Tam truc xoay de J1 tai mat phang chuan chan de",
+    "x_axis": "+X huong thang ve phia truoc khi Base o goc 0 deg",
+    "y_axis": "+Y tuan theo quy tac ban tay phai (vuong goc +X va +Z)",
+    "z_axis": "+Z huong thang dung tu duoi len tren",
+    "length_unit": "mm",
+    "angle_unit": "deg",
+    "base_zero_direction": "+X",
+    "right_handed": true
+  },
+  "joints": {
+    "base": {
+      "name": "base",
+      "joint_type": "revolute",
+      "min_angle_deg": -90.0,
+      "max_angle_deg": 90.0,
+      "zero_offset_deg": 0.0,
+      "direction": 1,
+      "home_angle_deg": 0.0,
+      "max_speed_deg_s": 45.0,
+      "max_accel_deg_s2": 90.0,
+      "enabled": true
+    },
+    "shoulder": {
+      "name": "shoulder",
+      "joint_type": "revolute",
+      "min_angle_deg": 20.0,
+      "max_angle_deg": 135.0,
+      "zero_offset_deg": 0.0,
+      "direction": 1,
+      "home_angle_deg": 90.0,
+      "max_speed_deg_s": 35.0,
+      "max_accel_deg_s2": 70.0,
+      "enabled": true
+    },
+    "elbow": {
+      "name": "elbow",
+      "joint_type": "revolute",
+      "min_angle_deg": 30.0,
+      "max_angle_deg": 150.0,
+      "zero_offset_deg": 0.0,
+      "direction": 1,
+      "home_angle_deg": 90.0,
+      "max_speed_deg_s": 35.0,
+      "max_accel_deg_s2": 70.0,
+      "enabled": true
+    },
+    "gripper": {
+      "name": "gripper",
+      "joint_type": "revolute",
+      "min_angle_deg": 10.0,
+      "max_angle_deg": 80.0,
+      "zero_offset_deg": 0.0,
+      "direction": 1,
+      "home_angle_deg": 30.0,
+      "max_speed_deg_s": 60.0,
+      "max_accel_deg_s2": 120.0,
+      "enabled": true
+    }
+  },
+  "relative_constraints": {
+    "elbow_minus_shoulder_min_deg": -45.0,
+    "elbow_minus_shoulder_max_deg": 75.0
+  },
+  "servos": {
+    "base": {
+      "channel": 0,
+      "pca9685_address": "0x40",
+      "pwm_frequency_hz": 50,
+      "min_pulse_us": 600,
+      "max_pulse_us": 2400,
+      "neutral_pulse_us": 1500,
+      "min_angle_deg": 0.0,
+      "max_angle_deg": 180.0,
+      "direction": 1,
+      "zero_offset_deg": 90.0,
+      "servo_model": "MG995/MG946 (provisional)"
+    },
+    "shoulder": {
+      "channel": 1,
+      "pca9685_address": "0x40",
+      "pwm_frequency_hz": 50,
+      "min_pulse_us": 700,
+      "max_pulse_us": 2300,
+      "neutral_pulse_us": 1500,
+      "min_angle_deg": 20.0,
+      "max_angle_deg": 135.0,
+      "direction": 1,
+      "zero_offset_deg": 0.0,
+      "servo_model": "MG995/MG946 (provisional)"
+    },
+    "elbow": {
+      "channel": 2,
+      "pca9685_address": "0x40",
+      "pwm_frequency_hz": 50,
+      "min_pulse_us": 700,
+      "max_pulse_us": 2300,
+      "neutral_pulse_us": 1500,
+      "min_angle_deg": 30.0,
+      "max_angle_deg": 150.0,
+      "direction": 1,
+      "zero_offset_deg": 0.0,
+      "servo_model": "MG995/MG946 (provisional)"
+    },
+    "gripper": {
+      "channel": 3,
+      "pca9685_address": "0x40",
+      "pwm_frequency_hz": 50,
+      "min_pulse_us": 800,
+      "max_pulse_us": 2200,
+      "neutral_pulse_us": 1500,
+      "min_angle_deg": 10.0,
+      "max_angle_deg": 80.0,
+      "direction": 1,
+      "zero_offset_deg": 0.0,
+      "servo_model": "SG90 (provisional)"
+    }
+  },
+  "gripper": {
+    "open_angle_deg": 70.0,
+    "close_angle_deg": 20.0,
+    "min_angle_deg": 10.0,
+    "max_angle_deg": 80.0,
+    "speed_deg_s": 60.0,
+    "tool_type": "parallel_claw"
+  },
+  "motion": {
+    "default_speed_deg_s": 25.0,
+    "interpolation_mode": "linear",
+    "update_rate_hz": 50.0,
+    "cartesian_jog_steps_mm": [1.0, 5.0, 10.0, 20.0],
+    "joint_jog_steps_deg": [1.0, 5.0, 10.0]
+  },
+  "communication": {
+    "port": "",
+    "baudrate": 115200,
+    "timeout_s": 1.0,
+    "command_timeout_s": 2.0
+  },
+  "visualization": {
+    "mesh_offsets": {
+      "base": [0.0, 0.0, 0.0],
+      "main_arm": [0.0, 0.0, 0.0],
+      "forearm": [0.0, 0.0, 0.0],
+      "gripper": [0.0, 0.0, 0.0]
+    },
+    "colors": {
+      "base": "#3B4252",
+      "main_arm": "#4C566A",
+      "forearm": "#5E81AC",
+      "parallel_link": "#88C0D0",
+      "gripper": "#D08770",
+      "workspace": "#A3BE8C"
+    },
+    "show_workspace": true
+  }
+}

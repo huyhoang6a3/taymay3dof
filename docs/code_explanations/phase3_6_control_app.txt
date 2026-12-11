@@ -1,0 +1,190 @@
+================================================================================
+GIẢI THÍCH MÃ NGUỒN - GIAI ĐOẠN 3 & 6 (TẦNG ĐIỀU KHIỂN & ỨNG DỤNG)
+================================================================================
+
+Lưu ý quy ước của dự án:
+Toàn bộ tệp mã nguồn Python (.py) KHÔNG chứa comment (#) hoặc docstring trực
+tiếp trong mã. Tài liệu này giải thích chi tiết thiết kế, các lớp, phương thức
+và cơ chế an toàn cho các tệp thuộc Giai đoạn 3 (Control) và Giai đoạn 6
+(Application Layer).
+
+--------------------------------------------------------------------------------
+1. Tệp: src/control/joint_controller.py
+--------------------------------------------------------------------------------
+Mục đích:
+Điều phối chuyển động theo không gian khớp (Joint Space) cho tay máy
+EEZYbotARM Mk2 ở cả hai chế độ mô phỏng ngoại tuyến (offline simulation) và phần
+cứng thật/giả lập (`HardwareInterface`), bảo đảm mọi lệnh đều qua kiểm tra
+ràng buộc `JointConstraints` và chuyển đổi góc khớp sang góc servo qua
+`ServoMapper`.
+
+Thành phần chính:
+- JointMoveResult (dataclass bất biến):
+  + `target_angles`: từ điển góc khớp chuẩn đầy đủ sau lệnh.
+  + `moved_joints`: tập khớp được yêu cầu thay đổi trong lệnh này.
+  + `speed_deg_s`: tốc độ hiệu dụng (đã giới hạn theo `max_speed_deg_s`).
+  + `source`: nguồn lệnh (`JOINT`, `PRESET`, ...).
+  + `sent_to_hardware`: cờ cho biết lệnh có được gửi xuống phần cứng hay không.
+  + `hardware_response`: phản hồi `HardwareResponse` nếu có gửi xuống phần cứng.
+- JointController(robot_model, robot_state, hardware, logger=None, fk=None):
+  + `update_model` / `set_fk`: cập nhật tham chiếu `RobotModel` và bộ tính
+    động học thuận `ForwardKinematics` khi người dùng chuyển hoặc hiệu chỉnh
+    profile.
+  + `get_current_angles()`: lấy góc ước lượng hiện tại từ `RobotState` (nếu
+    chưa có thì lấy từ `robot_model.home_angles`).
+  + `move_joint` / `move_joints`: kiểm tra E-STOP trước khi chạy; xác thực từng
+    khớp được yêu cầu lẫn toàn bộ tư thế sau khi gộp (`JointConstraints`), kiểm
+    tra ràng buộc tương đối `elbow - shoulder`, quy đổi góc khớp sang góc servo
+    bằng `ServoMapper.joint_angle_to_servo_angle`, cập nhật `RobotState`
+    (`record_command`, `update_estimated_state`) và gửi qua
+    `HardwareInterface.send_joint_targets` nếu ở chế độ phần cứng. Nếu phần cứng
+    trả về `STOPPED`, giữ nguyên trạng thái ước lượng trước đó và không ghi đè
+    vị trí đích.
+  + `jog_joint(joint_name, delta_deg, ...)`: dịch từng bước tương đối từ vị trí
+    hiện tại và đi qua cùng quy trình xác thực như `move_joint`.
+  + `move_to_home(confirmed=False, ...)`: từ chối bằng `SafetyViolationError`
+    nếu `confirmed` chưa phải `True` (bảo đảm không bao giờ tự chạy về Home khi
+    khởi động hoặc vô tình bấm nhầm).
+  + `execute_preset(preset, ...)`: kiểm tra preset khớp với profile hiện tại
+    và xác thực toàn bộ 4 khớp theo `RobotModel.validate_joint_targets` trước
+    khi thực thi với `source="PRESET"`.
+
+--------------------------------------------------------------------------------
+2. Tệp: src/control/gripper_controller.py
+--------------------------------------------------------------------------------
+Mục đích:
+Điều khiển đầu kẹp (`gripper`) độc lập hoàn toàn với các bậc tự do động học
+Descartes (`base`, `shoulder`, `elbow`), bảo đảm việc đóng/mở kẹp không làm sai
+lệch hoặc ghi đè `requested_cartesian` / `estimated_cartesian`.
+
+Thành phần chính:
+- GripperMoveResult (dataclass bất biến): Lưu góc đích, tốc độ hiệu dụng, trạng
+  thái gửi phần cứng và `HardwareResponse`.
+- GripperController(robot_model, robot_state, hardware, logger=None):
+  + `get_current_angle()`: đọc góc ước lượng hiện tại của khớp `gripper`.
+  + `set_angle(angle_deg, speed_deg_s=None, send_to_hardware=None)`: kiểm tra
+    E-STOP, xác thực góc nằm trong cả `GripperConfig.[min_angle_deg,
+    max_angle_deg]` lẫn `JointConstraints` của `gripper`, quy đổi góc servo qua
+    `ServoMapper`, cập nhật riêng thành phần `gripper` trong `RobotState` mà
+    không chạm vào các khớp động học hay tọa độ Cartesian, và gửi lệnh xuống
+    phần cứng khi được phép.
+  + `open_gripper(...)` / `close_gripper(...)`: gọi `set_angle` tới
+    `open_angle_deg` / `close_angle_deg` trong cấu hình profile hiện tại.
+
+--------------------------------------------------------------------------------
+3. Tệp: src/control/calibration_service.py
+--------------------------------------------------------------------------------
+Mục đích:
+Hỗ trợ quy trình hiệu chuẩn an toàn từng bước: thử xung PWM trực tiếp cho từng
+kênh servo, cập nhật tham số servo, giới hạn khớp, kích thước hình học, đánh dấu
+xác nhận hoàn tất hiệu chuẩn và lưu xuống profile JSON.
+
+Thành phần chính:
+- REQUIRED_CALIBRATION_CHECKS: Danh sách 4 hạng mục bắt buộc trước khi cấp phép
+  trạng thái `calibrated`: `geometry_verified`, `joint_limits_verified`,
+  `servo_pulses_verified`, `home_pose_verified`.
+- CalibrationService(config_manager, hardware, logger=None):
+  + `test_servo_pulse(channel, pulse_us)`: chỉ cho phép khi phần cứng đã kết
+    nối, đã Arm và không ở trạng thái E-STOP; kiểm tra kênh `0..15` và biên xung
+    cứng `500..2500` us trước khi gọi `hardware.send_servo_pulse`.
+  + `disable_pwm(channel=None)`: cho phép tắt xung PWM chủ động khi hiệu chuẩn
+    nếu driver phần cứng hỗ trợ `disable_pwm`.
+  + `sync_servo_to_hardware(profile, joint_name)`: gửi cấu hình `CONFIG_SERVO`
+    của khớp xuống phần cứng nếu đang kết nối.
+  + `update_servo_calibration` / `update_joint_calibration` / `update_geometry`:
+    tạo bản sao sâu của `RobotProfile`, cập nhật tham số, đặt
+    `calibration_status = "in_progress"` để buộc xác nhận lại sau khi chỉnh sửa,
+    và xác thực toàn bộ qua `ConfigValidator.validate_profile`.
+  + `mark_calibrated(profile, confirmed_checks)`: kiểm tra đầy đủ checklist
+    xác nhận trước khi chuyển `calibration_status = "calibrated"`.
+  + `save_to_profile(profile, robot_is_moving=False, apply_active=False)`: lưu
+    hoặc áp dụng profile đã xác thực qua `ConfigManager`, tôn trọng khóa an
+    toàn khi robot đang chuyển động.
+
+--------------------------------------------------------------------------------
+4. Tệp: src/control/cartesian_controller.py
+--------------------------------------------------------------------------------
+Mục đích:
+Điều phối chuyển động trong không gian Descartes (X, Y, Z mm) qua chuỗi hoàn
+chỉnh: kiểm tra khả năng vươn (`WorkspaceAnalyzer`), giải động học ngược
+(`InverseKinematics`), nội suy quỹ đạo (`MotionInterpolator`), kiểm tra an toàn
+quỹ đạo (`MotionValidator`), xem trước (preview) không đụng phần cứng và thực
+thi có chốt chặn an toàn hiệu chuẩn.
+
+Thành phần chính:
+- CartesianPreviewResult (dataclass bất biến):
+  + `target_xyz_mm`: tọa độ mục tiêu (X, Y, Z).
+  + `ik_solution`: nghiệm `IKSolution` tìm được (hoặc `None` nếu lỗi).
+  + `trajectory`: quỹ đạo `Trajectory` đã qua `MotionValidator` (hoặc `None`).
+  + `estimated_final_xyz_mm`: tọa độ đầu công tác cuối do `ForwardKinematics`
+    tính lại từ điểm cuối quỹ đạo.
+  + `position_error_mm`: sai số khoảng cách Euclid giữa tọa độ ước lượng cuối và
+    mục tiêu.
+  + `valid`: `True` nếu hợp lệ toàn phần, `False` nếu ngoài tầm với, kỳ dị hoặc
+    vi phạm giới hạn khớp.
+  + `reason`: lý do chọn nhánh IK hoặc thông báo lỗi chi tiết.
+- CartesianMoveResult (dataclass bất biến): Chứa `preview`, cờ `sent_to_hardware`
+  và danh sách `hardware_responses`.
+- CartesianController(robot_model, robot_state, fk, ik, workspace, interpolator,
+  validator, hardware, logger=None):
+  + `preview_move(target_xyz_mm, speed_scale=1.0, tolerance_mm=0.5)`: lập kế
+    hoạch và kiểm tra toàn bộ quỹ đạo mà KHÔNG chạm tới phần cứng và KHÔNG làm
+    thay đổi trạng thái phần cứng thật.
+  + `move_to(target_xyz_mm, speed_scale=1.0, send_to_hardware=False,
+    tolerance_mm=0.5)`:
+    * Kiểm tra E-STOP và lập kế hoạch hợp lệ trước.
+    * Khi `send_to_hardware=True`: bắt buộc đã kết nối và đã Arm; đặc biệt nếu
+      là phần cứng thật (`not hardware.get_status().is_mock`), BẮT BUỘC kiểm tra
+      `robot_model.cartesian_hardware_allowed` (chặn bằng `SafetyViolationError`
+      nếu `calibration_status != "calibrated"`).
+    * Ghi nhận `requested_cartesian`, `calculated_target_joints` và
+      `commanded_joints` vào `RobotState` với `mode = ControlMode.CARTESIAN`.
+    * Quy đổi góc khớp động học sang góc servo qua `ServoMapper` trước khi gửi
+      `send_joint_targets(..., source="CARTESIAN")`.
+    * Nếu bị hủy giữa chừng (`cancel_active_motion()`) hoặc phần cứng trả về
+      `STOPPED`, dừng ngay và không cập nhật `estimated_joints` /
+      `estimated_cartesian` thành đích chưa đạt.
+  + `jog(axis, delta_mm, ...)` / `preview_jog(axis, delta_mm, ...)`: dịch chuyển
+    theo trục `'x'`, `'y'`, hoặc `'z'` từ vị trí TCP ước lượng hiện tại.
+
+--------------------------------------------------------------------------------
+5. Tệp: app/controllers/app_controller.py
+--------------------------------------------------------------------------------
+Mục đích:
+Bộ điều phối trung tâm của tầng ứng dụng (`ApplicationController`), hợp nhất
+`ConfigManager`, `PresetManager`, `RobotModel`, `RobotState`, bộ tính FK/IK/
+Workspace, bộ nội suy/kiểm tra quỹ đạo, các bộ điều khiển (`JointController`,
+`GripperController`, `CartesianController`, `CalibrationService`) và giao tiếp
+phần cứng (`MockHardware` mặc định cho mô phỏng ngoại tuyến hoặc `SerialHardware`
+khi kết nối cổng COM thật).
+
+Nguyên tắc an toàn cốt lõi:
+- Không tự kết nối phần cứng và không tự động chạy về Home khi khởi tạo.
+- Kết nối (`connect`) luôn giữ trạng thái chưa Arm (`is_armed = False`); người
+  dùng phải gọi `arm()` tường minh trước khi gửi lệnh chuyển động thật.
+- Khóa đổi/áp dụng/khôi phục profile (`switch_profile`, `apply_profile`,
+  `restore_default_profile`, `restore_backup_profile`) khi `robot_state.is_moving`
+  đang là `True` (ném `SafetyViolationError`).
+- Khi đổi hoặc áp dụng profile mới lúc robot đứng yên, thực hiện tái tạo nguyên
+  tử `RobotModel`, `ForwardKinematics`, `InverseKinematics`, `WorkspaceAnalyzer`,
+  `MotionInterpolator`, `MotionValidator`, cập nhật tất cả controller con và
+  `RobotState` (nếu góc hiện tại vượt giới hạn profile mới thì đưa về `home_angles`
+  của profile mới), sau đó thông báo tới các subscriber đăng ký qua
+  `subscribe_profile_changed` / `subscribe_state_changed`.
+- `emergency_stop()`: tác vụ ưu tiên cao nhất, hủy quỹ đạo đang chạy
+  (`cancel_active_motion()`), hủy Arm, chốt cờ `is_estopped` và gọi
+  `hardware.emergency_stop()`. `clear_emergency_stop()` chỉ giải tỏa E-STOP mà
+  vẫn giữ trạng thái chưa Arm.
+- `disconnect()`: hủy chuyển động đang chờ, hủy Arm và ngắt kết nối an toàn.
+
+--------------------------------------------------------------------------------
+6. Tệp: app/application.py
+--------------------------------------------------------------------------------
+Mục đích:
+Cung cấp lớp factory tiêm phụ thuộc `RobotApplication` để lắp ráp hoàn chỉnh
+`ConfigManager`, `PresetManager`, hệ thống ghi log (`setup_logging` và
+`EventBusLogHandler`) và `ApplicationController` mà hoàn toàn không phụ thuộc
+vào PySide6 hay PyVista. Nhờ đó, cả kiểm thử tích hợp, CLI và giao diện GUI
+Giai đoạn 7 đều có thể khởi tạo cùng một lõi ứng dụng thống nhất. Hỗ trợ
+`shutdown()` và context manager (`with RobotApplication(...) as app:`) để đóng
+kết nối và giải phóng logger sạch sẽ.

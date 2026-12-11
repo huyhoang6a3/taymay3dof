@@ -1,0 +1,139 @@
+================================================================================
+GIẢI THÍCH MÃ NGUỒN - GIAI ĐOẠN 1 (NỀN TẢNG KIẾN TRÚC & HẠ TẦNG KIỂM THỬ)
+================================================================================
+
+Lưu ý quy ước của dự án:
+Toàn bộ tệp mã nguồn (.py, .ps1, .ino, .qss) KHÔNG chứa comment hoặc docstring
+trực tiếp trong code. Tài liệu này giải thích chi tiết mục đích, lớp, hàm và
+lý do thiết kế của từng tệp trong Giai đoạn 1.
+
+--------------------------------------------------------------------------------
+1. Tệp: src/utils/exceptions.py
+--------------------------------------------------------------------------------
+Mục đích:
+Cung cấp hệ thống ngoại lệ (exception) phân cấp rõ ràng theo từng tầng kiến trúc
+của ứng dụng, giúp các controller và giao diện phân biệt được lỗi cấu hình, lỗi
+động học, lỗi giới hạn khớp, lỗi an toàn hay lỗi giao tiếp phần cứng.
+
+Các lớp định nghĩa:
+- RobotAppError(Exception): Lớp ngoại lệ gốc cho toàn bộ lỗi nghiệp vụ của ứng dụng.
+- ConfigurationError(RobotAppError): Lỗi đọc, ghi, schema hoặc quản lý profile JSON.
+- ValidationError(RobotAppError): Lỗi dữ liệu đầu vào hoặc tham số không hợp lệ.
+- KinematicsError(RobotAppError): Lớp cơ sở cho lỗi tính toán FK/IK.
+  + UnreachableTargetError(KinematicsError): Tọa độ mục tiêu nằm ngoài vùng làm việc.
+  + SingularityError(KinematicsError): Tư thế rơi vào điểm kỳ dị động học.
+- JointLimitError(RobotAppError): Góc khớp hoặc góc tương đối vượt giới hạn an toàn.
+- MotionError(RobotAppError): Lỗi sinh quỹ đạo hoặc nội suy chuyển động.
+- SafetyViolationError(RobotAppError): Vi phạm điều kiện an toàn vận hành (ví dụ
+  gửi lệnh phần cứng khi chưa Arm hoặc chạy Cartesian khi chưa hiệu chuẩn).
+  + EmergencyStopActiveError(SafetyViolationError): Thao tác bị chặn do đang ở
+    trạng thái Dừng khẩn cấp (E-STOP).
+- HardwareError(RobotAppError): Lỗi chung ở lớp phần cứng.
+  + CommunicationError(HardwareError): Lỗi kết nối hoặc định dạng gói tin Serial.
+  + CommandTimeoutError(CommunicationError): Hết thời gian chờ phản hồi từ Arduino.
+
+--------------------------------------------------------------------------------
+2. Tệp: src/utils/logger.py
+--------------------------------------------------------------------------------
+Mục đích:
+Xây dựng hệ thống ghi nhật ký tập trung, an toàn đa luồng, ghi đồng thời ra
+tệp xoay vòng (rotating log file), luồng console và bộ nhớ đệm sự kiện để màn
+hình Logs của GUI đăng ký nhận sự kiện mà không làm lớp utils phụ thuộc PySide6.
+
+Thành phần:
+- LogRecordEvent (dataclass bất biến):
+  Lưu 4 trường của một bản ghi log: timestamp (ISO UTC), level, logger_name, message.
+- EventBusLogHandler(logging.Handler):
+  + __init__(max_records=500): Tạo bộ đệm vòng deque giới hạn 500 bản ghi gần nhất
+    và khóa tái nhập threading.RLock.
+  + subscribe(callback) / unsubscribe(callback): Đăng ký hoặc hủy hàm nhận sự kiện
+    log theo thời gian thực (ví dụ panel Logs trên GUI).
+  + get_recent_events(): Trả về bản sao danh sách sự kiện đang lưu.
+  + clear(): Xóa bộ đệm sự kiện trong bộ nhớ.
+  + emit(record): Chuyển LogRecord thành LogRecordEvent, lưu vào deque và thông
+    báo tới các subscriber. Ngoại lệ bên trong một subscriber được bắt lại để
+    không làm gián đoạn quá trình ghi log ra tệp.
+- close_logging(logger):
+  Gỡ, flush và đóng toàn bộ handler gắn trên logger. Rất quan trọng trên Windows
+  để giải phóng khóa tệp log khi tắt ứng dụng hoặc dọn thư mục tạm trong pytest.
+- setup_logging(log_dir, logger_name="eezybotarm", level=INFO, max_bytes=1MB,
+  backup_count=5, max_memory_records=500):
+  Tạo thư mục log nếu chưa có, dọn handler cũ bằng close_logging, gắn 3 handler:
+  RotatingFileHandler (UTF-8), StreamHandler và EventBusLogHandler; tắt propagate
+  để tránh nhân đôi dòng log. Trả về cặp (logger, event_handler).
+
+--------------------------------------------------------------------------------
+3. Tệp: src/hardware/hardware_interface.py
+--------------------------------------------------------------------------------
+Mục đích:
+Định nghĩa hợp đồng trừu tượng (Abstract Base Class) giữa tầng điều khiển
+(Application/Control) và tầng phần cứng (SerialArduino hoặc MockHardware). Nhờ
+lớp này, toàn bộ ứng dụng có thể chạy ở chế độ mô phỏng offline hoặc kiểm thử
+tự động mà không cần cắm Arduino thật.
+
+Thành phần:
+- ConnectionState (Enum): Trạng thái kết nối vật lý/giả lập gồm DISCONNECTED,
+  CONNECTING, CONNECTED, ERROR.
+- CommandStatus (Enum): Trạng thái phản hồi lệnh thống nhất với giao thức
+  Arduino: ACCEPTED, RUNNING, COMPLETED, REJECTED, ERROR, STOPPED.
+- HardwareResponse (dataclass bất biến): Đóng gói command_id, status, message và
+  payload mở rộng cho mọi phản hồi lệnh.
+- HardwareStatusSnapshot (dataclass bất biến): Ảnh chụp trạng thái phần cứng tại
+  một thời điểm gồm connection_state, port, is_mock, is_armed, is_estopped,
+  last_error.
+- HardwareInterface (ABC): Khai báo các phương thức bắt buộc mọi bộ điều hợp
+  phần cứng phải triển khai:
+  + connect / disconnect / is_connected: Quản lý kết nối.
+  + get_status: Trả về HardwareStatusSnapshot.
+  + arm / disarm / is_armed: Bật/tắt quyền phát lệnh chuyển động tới phần cứng.
+  + send_joint_targets: Gửi góc đích các khớp kèm tốc độ và nguồn lệnh (JOINT/CARTESIAN).
+  + send_servo_pulse: Gửi xung PWM trực tiếp (dùng trong màn hình Calibration).
+  + emergency_stop / clear_emergency_stop: Kích hoạt và giải tỏa dừng khẩn cấp.
+  + ping: Kiểm tra kết nối sống với bộ điều khiển.
+
+--------------------------------------------------------------------------------
+4. Tệp: app/main.py
+--------------------------------------------------------------------------------
+Mục đích:
+Là điểm khởi chạy chuẩn của ứng dụng (`python -m app.main`), đồng thời cung cấp
+chế độ tự kiểm tra nền tảng (`--check`) ở Giai đoạn 1. Bảo đảm tuyệt đối không
+tự kết nối phần cứng và không tự động chạy về Home khi khởi động.
+
+Các hàm:
+- get_project_root(): Trả về đường dẫn gốc dự án một cách tương đối dựa trên
+  vị trí tệp hiện tại, không hardcode đường dẫn máy cá nhân.
+- run_self_check(project_root=None): Kiểm tra sự tồn tại của các thư mục bắt
+  buộc (app, src, gui, configs, data, docs, tests), khởi tạo hệ thống log vào
+  `data/logs`, nạp thử các module lõi bằng importlib, ghi log xác nhận chế độ
+  an toàn ngoại tuyến, đóng logger và trả về từ điển trạng thái.
+- main(argv=None): Phân tích tham số dòng lệnh (`--check`), gọi run_self_check,
+  in thông báo trạng thái và trả về mã thoát 0.
+
+--------------------------------------------------------------------------------
+5. Tệp: run.ps1
+--------------------------------------------------------------------------------
+Mục đích:
+Tập lệnh PowerShell tiện ích để người dùng Windows khởi chạy ứng dụng bằng đúng
+môi trường ảo `.venv` riêng của dự án mà không dùng Python toàn cục. Nếu chưa
+tồn tại `.venv\Scripts\python.exe`, script báo lỗi rõ ràng và thoát với mã 1.
+
+--------------------------------------------------------------------------------
+6. Tệp kiểm thử: tests/conftest.py, tests/unit/test_phase1_foundation.py,
+   tests/unit/test_code_policy.py
+--------------------------------------------------------------------------------
+- tests/conftest.py: Cung cấp các fixture dùng chung (`project_root`, `tmp_log_dir`).
+- tests/unit/test_phase1_foundation.py:
+  + Kiểm tra cây kế thừa của 13 lớp ngoại lệ.
+  + Kiểm tra `setup_logging`, ghi tệp UTF-8, `EventBusLogHandler` (bao gồm cả
+    trường hợp callback ném lỗi không làm hỏng luồng log) và `close_logging`.
+  + Kiểm tra hợp đồng trừu tượng `HardwareInterface` và các kiểu snapshot/response.
+  + Kiểm tra `run_self_check` và `app.main.main(["--check"])`.
+  + Dùng `ast` kiểm tra quy tắc phụ thuộc: `src/utils` và `hardware_interface`
+    không được phép import `PySide6`, `serial`, `gui`, hay `pyvista`.
+- tests/unit/test_code_policy.py:
+  + Dùng `tokenize` kiểm tra toàn bộ tệp `.py` trong `app/`, `src/`, `gui/`,
+    `tests/` KHÔNG chứa bất kỳ comment `#` nào.
+  + Dùng `ast` kiểm tra KHÔNG có docstring chuỗi đầu module/class/hàm.
+  + Kiểm tra `run.ps1` không có dòng comment `#`.
+  + Kiểm tra hai tài liệu đặc tả gốc và các tệp `.txt` hướng dẫn/nhật ký tồn tại.
+================================================================================

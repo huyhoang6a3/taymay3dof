@@ -1,0 +1,220 @@
+QMainWindow, QDialog {
+    background-color: #0F172A;
+    color: #E2E8F0;
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 13px;
+}
+
+QWidget {
+    color: #E2E8F0;
+    font-family: "Segoe UI", Arial, sans-serif;
+    font-size: 13px;
+}
+
+QFrame#topHeaderBar {
+    background-color: #1E293B;
+    border: 1px solid #334155;
+    border-radius: 8px;
+}
+
+QFrame#safetyBanner {
+    background-color: #1E293B;
+    border: 1px solid #334155;
+    border-radius: 6px;
+}
+
+QFrame#safetyBanner[estop="true"] {
+    background-color: #7F1D1D;
+    border: 2px solid #EF4444;
+}
+
+QGroupBox {
+    background-color: #1E293B;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    margin-top: 12px;
+    padding: 10px 8px 8px 8px;
+    font-weight: bold;
+}
+
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0 6px;
+    color: #93C5FD;
+}
+
+QTabWidget::pane {
+    border: 1px solid #334155;
+    border-radius: 6px;
+    background-color: #0F172A;
+    padding: 4px;
+}
+
+QTabBar::tab {
+    background-color: #1E293B;
+    color: #94A3B8;
+    border: 1px solid #334155;
+    border-bottom: none;
+    border-top-left-radius: 6px;
+    border-top-right-radius: 6px;
+    padding: 7px 14px;
+    margin-right: 2px;
+    font-weight: 600;
+}
+
+QTabBar::tab:selected {
+    background-color: #2563EB;
+    color: #FFFFFF;
+}
+
+QTabBar::tab:hover:!selected {
+    background-color: #334155;
+    color: #F8FAFC;
+}
+
+QPushButton {
+    background-color: #334155;
+    color: #F8FAFC;
+    border: 1px solid #475569;
+    border-radius: 5px;
+    padding: 6px 12px;
+    font-weight: 600;
+}
+
+QPushButton:hover {
+    background-color: #475569;
+}
+
+QPushButton:pressed {
+    background-color: #1E293B;
+}
+
+QPushButton:disabled {
+    background-color: #1E293B;
+    color: #64748B;
+    border-color: #334155;
+}
+
+QPushButton#primaryButton {
+    background-color: #2563EB;
+    border-color: #3B82F6;
+    color: #FFFFFF;
+}
+
+QPushButton#primaryButton:hover {
+    background-color: #1D4ED8;
+}
+
+QPushButton#successButton {
+    background-color: #15803D;
+    border-color: #22C55E;
+    color: #FFFFFF;
+}
+
+QPushButton#successButton:hover {
+    background-color: #166534;
+}
+
+QPushButton#warningButton {
+    background-color: #B45309;
+    border-color: #F59E0B;
+    color: #FFFFFF;
+}
+
+QPushButton#warningButton:hover {
+    background-color: #92400E;
+}
+
+QPushButton#estopButton {
+    background-color: #DC2626;
+    color: #FFFFFF;
+    border: 2px solid #FCA5A5;
+    border-radius: 6px;
+    padding: 8px 18px;
+    font-size: 14px;
+    font-weight: 800;
+}
+
+QPushButton#estopButton:hover {
+    background-color: #B91C1C;
+}
+
+QPushButton#estopButton:pressed {
+    background-color: #7F1D1D;
+}
+
+QLabel#badgeOk {
+    background-color: #14532D;
+    color: #86EFAC;
+    border: 1px solid #22C55E;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-weight: bold;
+}
+
+QLabel#badgeWarn {
+    background-color: #78350F;
+    color: #FDE68A;
+    border: 1px solid #F59E0B;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-weight: bold;
+}
+
+QLabel#badgeDanger {
+    background-color: #7F1D1D;
+    color: #FECACA;
+    border: 1px solid #EF4444;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-weight: bold;
+}
+
+QLabel#badgeNeutral {
+    background-color: #334155;
+    color: #E2E8F0;
+    border: 1px solid #475569;
+    border-radius: 4px;
+    padding: 3px 8px;
+    font-weight: bold;
+}
+
+QLabel#visualizerStatusLabel {
+    background-color: #1E293B;
+    color: #93C5FD;
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-weight: 600;
+}
+
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {
+    background-color: #0F172A;
+    color: #F8FAFC;
+    border: 1px solid #475569;
+    border-radius: 4px;
+    padding: 4px 6px;
+}
+
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {
+    border: 1px solid #3B82F6;
+}
+
+QSlider::groove:horizontal {
+    height: 6px;
+    background: #334155;
+    border-radius: 3px;
+}
+
+QSlider::handle:horizontal {
+    background: #3B82F6;
+    border: 1px solid #93C5FD;
+    width: 14px;
+    margin: -5px 0;
+    border-radius: 7px;
+}
+
+QScrollArea {
+    border: none;
+    background-color: transparent;
+}

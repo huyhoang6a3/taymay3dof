@@ -1,0 +1,143 @@
+================================================================================
+HƯỚNG DẪN BỔ SUNG THÔNG SỐ CƠ KHÍ, ĐIỆN TỬ VÀ CÁC TỆP CÒN THIẾU
+Dự án: Phần mềm điều khiển cánh tay robot EEZYbotARM Mk2
+================================================================================
+
+Mục đích của tài liệu này là hướng dẫn bạn từng bước thu thập, đo đạc và
+bổ sung các thông số cơ khí, thông số điện tử cũng như các tệp CAD/STL còn
+thiếu của robot thật vào phần mềm mà KHÔNG cần sửa mã nguồn Python.
+
+Lưu ý quan trọng:
+- Khi chưa có số đo thực tế, phần mềm sử dụng profile mặc định ở trạng thái
+  "provisional" (tạm thời / chưa hiệu chuẩn).
+- Phần mềm sẽ KHÓA điều khiển Cartesian trên phần cứng thật cho tới khi bạn
+  bổ sung đủ số đo, hiệu chuẩn servo và xác nhận trạng thái đã hiệu chuẩn.
+
+--------------------------------------------------------------------------------
+PHẦN 1. CÁC THÔNG SỐ HÌNH HỌC CƠ KHÍ CẦN ĐO TRÊN ROBOT THẬT
+--------------------------------------------------------------------------------
+Đơn vị thống nhất trong toàn bộ dự án: milimét (mm) và độ (degree).
+Trước khi đo, lắp hoàn chỉnh cánh tay và đặt trên mặt phẳng chuẩn.
+
+1.1. Quy ước hệ trục tọa độ gốc (Base Frame)
+- Gốc tọa độ (0, 0, 0): Tâm trục xoay đế (J1) tại mặt phẳng chuẩn dưới chân đế.
+- Trục +Z: Hướng thẳng đứng từ dưới lên trên.
+- Trục +X: Hướng thẳng về phía trước của cánh tay khi Base ở góc 0° (hoặc góc
+  quy ước thẳng về trước theo profile).
+- Trục +Y: Tuân theo quy tắc bàn tay phải (vuông góc +X và +Z).
+
+1.2. Danh sách kích thước cần đo thực tế
+Hãy dùng thước kẹp (caliper) đo chính xác tâm-đến-tâm của các lỗ trục M4/M6:
+
+  [1] base_height_mm
+      - Ý nghĩa: Khoảng cách thẳng đứng (theo trục Z) từ mặt chuẩn chân đế
+        lên đến tâm trục quay khớp Vai (Shoulder - J2).
+      - Cách đo: Đo từ mặt bàn (đáy đế) tới tâm thanh ren/vít trục Vai.
+
+  [2] base_radial_offset_mm
+      - Ý nghĩa: Độ lệch theo phương ngang (trục X cục bộ) từ tâm trục xoay
+        đế (J1) đến tâm trục Vai (J2) (nếu trục Vai không nằm đúng trên trục Z).
+      - Giá trị âm nếu trục Vai lùi về phía sau tâm đế, dương nếu nhô ra trước.
+
+  [3] link1_length_mm (Tay đứng chính / Main Arm)
+      - Ý nghĩa: Khoảng cách tâm-tới-tâm từ trục Vai (J2) tới trục Khuỷu (khớp
+        nối đỉnh tay đứng với tay ngang chính).
+
+  [4] link2_length_mm (Tay ngang chính / Horizontal Forearm)
+      - Ý nghĩa: Khoảng cách tâm-tới-tâm từ trục Khuỷu trên đỉnh tay đứng
+        tới trục cổ tay (đầu gắn cụm kẹp tháo nhanh).
+
+  [5] parallel_link_ratio / rear_lever_length_mm / drive_arm_length_mm
+      - Ý nghĩa: Kích thước các thanh truyền của cơ cấu liên kết song song
+        kiểu ABB IRB460 (tay phụ phía sau và thanh nối `link135`).
+      - Lưu ý: Nếu dùng cơ cấu gốc daGHIZmo, ghi nhận cả khoảng cách từ trục
+        Vai tới trục servo Khuỷu phụ nếu hai trục không đồng tâm hoàn toàn.
+
+  [6] wrist_to_tcp_offset_mm (X_tcp, Y_tcp, Z_tcp)
+      - Ý nghĩa: Độ lệch từ tâm khớp cổ tay tới điểm làm việc thực tế của đầu
+        kẹp (TCP - Tool Center Point, ví dụ đầu mút hai ngón kẹp khi khép nửa).
+      - Lưu ý: Khi bạn thay đầu kẹp khác (ví dụ đầu kẹp dài hơn, đầu hút chân
+        không, bút vẽ), chỉ cần tạo profile mới và đổi thông số TCP này.
+
+1.3. Nơi cập nhật khi đã có số đo (từ Giai đoạn 2 trở đi)
+- Cách 1 (khuyên dùng): Mở ứng dụng -> màn hình "Cấu hình robot" -> nhập số đo
+  -> nhấn "Kiểm tra" -> "Lưu thành profile mới" (ví dụ: EEZYbotARM_Mk2_Calibrated).
+- Cách 2 (sửa tệp JSON): Nhân bản tệp mẫu trong thư mục:
+    configs/profiles/EEZYbotARM_Mk2_Default.json
+  thành tệp mới trong cùng thư mục `configs/profiles/` và điền số đo vào nhóm
+  `geometry` và `tcp`.
+
+--------------------------------------------------------------------------------
+PHẦN 2. CÁC TỆP CAD / STL CÒN THIẾU VÀ CÁCH BỔ SUNG
+--------------------------------------------------------------------------------
+Hiện tại workspace chưa chứa bộ tệp STL của EEZYbotARM Mk2 (tác giả daGHIZmo,
+Thingiverse thing:1454048).
+
+2.1. Thư mục lưu trữ
+Đặt toàn bộ tệp `.stl` vào thư mục:
+    assets/meshes/
+
+2.2. Danh sách các khâu nên tách riêng (theo tài liệu cấu hình)
+Một tệp STL gộp toàn bộ robot sẽ KHÔNG xoay được từng khớp trong mô phỏng 3D.
+Khi tải/xuất STL, cần đặt từng chi tiết hoặc cụm khâu riêng lẻ vào `assets/meshes/`:
+- base.stl          (tham chiếu: EBAmk2_001_base)
+- turntable.stl     (đế xoay gắn trên bi cầu)
+- main_arm.stl      (tay đứng chính: 002_mainarm)
+- v_arm.stl         (tay chữ V / phụ: 003_varm)
+- link_135.stl      (thanh truyền song song: 004_link135)
+- forearm.stl       (tay ngang chính: 006)
+- wrist_mount.stl   (khớp nối nhanh đầu kẹp)
+- gripper_left.stl  (ngón kẹp trái: 017_claw finger sx)
+- gripper_right.stl (ngón kẹp phải)
+- gripper_drive.stl (bánh răng dẫn động kẹp: 018_claw gear driven / 019_drive cover)
+
+2.3. Quy ước khi xuất STL để khớp với mô phỏng 3D
+- Đơn vị trong STL phải là milimét (mm).
+- Gốc tọa độ cục bộ của mỗi STL nên đặt đúng tại tâm lỗ trục quay của khâu đó
+  (nếu khác gốc, cần khai báo `mesh_offset_mm` và `mesh_rotation_deg` trong
+  mục `visualization` của profile JSON).
+- Nếu chưa có STL, bộ mô phỏng 3D vẫn hoạt động bình thường bằng mô hình khung
+  xương hình học (kinematic stick/cylinder model) dùng chung số đo với FK/IK.
+
+--------------------------------------------------------------------------------
+PHẦN 3. THÔNG SỐ ĐIỆN TỬ, SERVO VÀ GIỚI HẠN CƠ KHÍ CẦN XÁC NHẬN
+--------------------------------------------------------------------------------
+Dựa trên `EEZYbotARM_Mk2_Cau_hinh.md`, các mục sau hiện là giả định và cần bạn
+xác nhận khi lắp mạch thực tế:
+
+3.1. Phần cứng điện tử
+- Địa chỉ I2C của PCA9685: mặc định giả định `0x40`. (Dùng I2C scanner trên
+  Arduino để xác nhận nếu có hàn cầu nhảy địa chỉ A0..A5).
+- Nguồn ngoài cấp cho `V+` của PCA9685: 5V - 6V, dòng tối thiểu 3A (nếu dùng
+  3 servo MG995/MG946 chịu tải đồng thời, nên dùng nguồn 5V/5A hoặc 6V/5A kèm
+  tụ lọc 470-1000 µF).
+- Xác nhận đã nối chung GND giữa nguồn ngoài, PCA9685 và Arduino Uno.
+
+3.2. Gán kênh và loại servo thực tế
+- CH0 -> Base (xoay đế): xác nhận model thực tế (MG995 / MG946R / khác)
+- CH1 -> Shoulder (vai): xác nhận model thực tế
+- CH2 -> Elbow (khuỷu): xác nhận model thực tế
+- CH3 -> Gripper (kẹp): SG90 (hoặc khác)
+
+3.3. Thông số hiệu chuẩn cần đo cho TỪNG servo (tuyệt đối không mặc định 0°-180°)
+Tháo thanh đòn trước khi thử nghiệm biên xung, sau đó lắp lại và đo cẩn thận:
+- `pwm_frequency_hz`: thường là 50 Hz cho servo analog chuẩn.
+- `min_pulse_us` / `max_pulse_us`: ví dụ 500-2400 µs (phải thử tăng/giảm chậm
+  để tránh kịch cơ và cháy servo).
+- `neutral_pulse_us` / `zero_offset_deg`: xung khi khớp ở vị trí mốc 0° quy ước.
+- `direction`: `+1` (thuận) hoặc `-1` (ngược) so với chiều dương góc khớp.
+- `min_angle_deg` / `max_angle_deg`: giới hạn góc an toàn không va chạm khung in 3D.
+- `relative_angle_constraints`: góc kẹp tối thiểu/tối đa giữa Shoulder và Elbow
+  để cơ cấu thanh truyền song song không tự va chạm hoặc kẹt cơ khí.
+
+--------------------------------------------------------------------------------
+PHẦN 4. QUY TRÌNH MỞ KHÓA ĐIỀU KHIỂN CARTESIAN TRÊN ROBOT THẬT
+--------------------------------------------------------------------------------
+1. Hoàn tất lắp ráp cơ khí và đo toàn bộ thông số Phần 1 + Phần 3.
+2. Tạo profile mới (không ghi đè profile Default).
+3. Chạy kiểm tra từng servo ở chế độ Joint Control với bước nhỏ và tốc độ chậm.
+4. Thực hiện đầy đủ màn hình "Hiệu chuẩn" (Calibration) và lưu vào profile.
+5. Kiểm tra FK ở 3-5 tư thế đo thực tế bằng thước để xác nhận sai số chấp nhận được.
+6. Đánh dấu trạng thái profile thành `"calibrated"` (đã hiệu chuẩn) trong ứng dụng.
+   Chỉ khi đó tính năng gửi lệnh Cartesian tới phần cứng thật mới được mở khóa.
+================================================================================

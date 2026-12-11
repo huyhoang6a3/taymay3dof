@@ -1,0 +1,79 @@
+================================================================================
+NHẬT KÝ SỬA LỖI (FIX BUG LOG)
+Dự án: Phần mềm điều khiển cánh tay robot EEZYbotARM Mk2
+================================================================================
+
+Mục đích:
+Ghi chép có hệ thống mọi lỗi phát sinh trong quá trình phát triển, kiểm thử và
+vận hành (cả phần mềm lẫn tích hợp phần cứng), đảm bảo truy vết được nguyên nhân
+gốc rễ và bài kiểm thử chống hồi quy (regression test) tương ứng.
+
+Mẫu ghi nhận chuẩn:
+--------------------------------------------------------------------------------
+[Mã lỗi]     BUG-XXX
+[Ngày/giờ]   YYYY-MM-DD HH:MM
+[Giai đoạn]  Phase X
+[Module]     <tên tệp / module chịu trách nhiệm>
+[Triệu chứng & Cách tái hiện]
+  ...
+[Nguyên nhân gốc rễ]
+  ...
+[Giải pháp đã áp dụng]
+  ...
+[Regression test bổ sung]
+  ...
+[Trạng thái] Đã sửa & xác minh / Đang theo dõi
+--------------------------------------------------------------------------------
+
+================================================================================
+DANH SÁCH CÁC LỖI ĐÃ GHI NHẬN
+================================================================================
+
+[Mã lỗi]     BUG-001
+[Ngày/giờ]   2026-12-12 05:57
+[Giai đoạn]  Phase 1
+[Module]     tests/unit/test_phase1_foundation.py
+[Triệu chứng & Cách tái hiện]
+  Khi soạn kiểm thử test_hardware_interface_contract, chú thích kiểu nội tuyến
+  `# type: ignore[abstract]` trên dòng gọi `HardwareInterface()` vi phạm quy
+  tắc "tuyệt đối không có comment trong mã nguồn Python" được kiểm tra bởi
+  `test_no_comments_in_python_files`.
+[Nguyên nhân gốc rễ]
+  Chú thích `# type: ignore[abstract]` bị bộ phân tích tokenize của Python nhận
+  diện là token `tokenize.COMMENT`.
+[Giải pháp đã áp dụng]
+  Loại bỏ `# type: ignore[abstract]` khỏi `tests/unit/test_phase1_foundation.py`
+  vì `pytest.raises(TypeError)` kiểm thử trực tiếp việc khởi tạo lớp trừu tượng
+  tại runtime mà không cần comment inline.
+[Regression test bổ sung]
+  `tests/unit/test_code_policy.py::test_no_comments_in_python_files` tự động
+  quét toàn bộ tệp `.py` trong `app/`, `src/`, `gui/`, `tests/`.
+[Trạng thái] Đã sửa & xác minh
+================================================================================
+
+[Mã lỗi]     BUG-002
+[Ngày/giờ]   2026-12-12 06:20
+[Giai đoạn]  Phase 7
+[Module]     gui/panels/dashboard_panel.py
+[Triệu chứng & Cách tái hiện]
+  Trong DashboardPanel.__init__ (dòng 97-102), nhãn `estop_note` mô tả nút
+  "DỪNG KHẨN CẤP (STOP)" sẽ gửi lệnh STOP qua Serial "để Arduino tắt xung
+  PWM trên PCA9685". Nội dung này mâu thuẫn với thiết kế an toàn của firmware
+  và đặc tả giao thức.
+[Nguyên nhân gốc rễ]
+  Văn bản cảnh báo trên giao diện Dashboard được soạn nhầm về hành vi của lệnh
+  `STOP`: trên firmware `arduino_controller.ino`, `STOP` dừng nội suy ngay và
+  GIỮ NGUYÊN xung PWM hiện tại ("Motion stopped, PWM held") để cánh tay không
+  rơi tự do dưới trọng lực; hành động tắt xung PWM là lệnh `DISABLE_PWM` tách
+  biệt theo lựa chọn tường minh của người dùng trong mục Hiệu chuẩn.
+[Giải pháp đã áp dụng]
+  Cập nhật `estop_note` trong `gui/panels/dashboard_panel.py` (dòng 97-103)
+  thành: "để Arduino dừng nội suy ngay và giữ nguyên xung PWM hiện tại (tránh
+  rơi cánh tay; tắt PWM hoàn toàn thực hiện riêng qua lệnh DISABLE_PWM)".
+[Regression test bổ sung]
+  Kiểm thử GUI `tests/gui/test_gui_smoke.py`, kiểm thử an toàn E-STOP
+  `tests/integration/test_estop_and_disconnect.py` và rà soát đối chiếu trực
+  tiếp giữa `gui/panels/dashboard_panel.py`, `protocol_spec.md` và
+  `arduino_controller.ino` bởi Verifier (#18/#19).
+[Trạng thái] Đã sửa & xác minh
+================================================================================
